@@ -30,8 +30,17 @@ const getInventoryIdentifier = value => {
   return '';
 };
 const EXCLUDED_REPORT_TERMINATIONS = new Set(['3']);
-const excludedFromReports = group => group.filter(record => !child(record))
-  .some(record => EXCLUDED_REPORT_TERMINATIONS.has(getInventoryIdentifier(record)));
+const EXCLUDED_REPORT_INVENTORIES = new Set([
+  'INV-CICLICO-1300-1',
+  'INV-MENSUAL-1300-1',
+  'INV-CICLICO-1300-2'
+].map(norm));
+const inventoryIdentity = value => norm(value).replace(/_final_.*$/i, '').replace(/\.(xlsx|xls|csv)$/i, '');
+const excludedFromReports = group => group.filter(record => !child(record)).some(record => {
+  const identifiers = [record.id, record.inventoryId, record.fileName, record.name, ...(record.aliases || [])];
+  return identifiers.some(value => value && EXCLUDED_REPORT_INVENTORIES.has(inventoryIdentity(value)))
+    || EXCLUDED_REPORT_TERMINATIONS.has(getInventoryIdentifier(record));
+});
 
 // Calendar month in Bolivia: an inventory created on the night of day 31 belongs to that month, not to the next UTC one.
 const monthFormat = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/La_Paz', year: 'numeric', month: '2-digit' });
@@ -215,8 +224,8 @@ class MetricsSourceService {
       }
     }
 
-    // Termination 3 is omitted from all metric/report reads while its source
-    // records remain untouched in inventory storage and history.
+    // Explicitly excluded inventory IDs and termination 3 are omitted from all
+    // metric/report reads; their source records remain untouched in storage/history.
     const eligibleGroups = groups.filter(group => !excludedFromReports(group));
     const primaryGroups = includeChildren ? eligibleGroups : eligibleGroups.filter(group => group.some(record => !child(record)));
     const inventories = new Array(primaryGroups.length);
