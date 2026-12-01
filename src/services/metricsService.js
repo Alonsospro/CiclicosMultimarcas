@@ -610,8 +610,8 @@ class MetricsService {
       const invSkuMap = {};
 
       inv.items.forEach(item => {
-        const weekly = contract.isWeekly(item);
-        if (weekly) item = contract.normalize(item);
+        const weekly = contract.isWeekly(item) || contract.isWeeklyType(inv.type);
+        if (weekly) item = contract.normalize(contract.isWeekly(item) ? item : { ...item, Schema_Version: contract.weeklyVersion });
         totalItemsPlanned++;
         centerBreakdown[invCenter].totalPlanned++;
 
@@ -1492,8 +1492,8 @@ class MetricsService {
       };
 
       (inv.items || []).forEach(raw => {
-        const weekly = contract.isWeekly(raw);
-        const it = weekly ? contract.normalize(raw) : raw;
+        const weekly = contract.isWeekly(raw) || contract.isWeeklyType(inv.type);
+        const it = weekly ? contract.normalize(contract.isWeekly(raw) ? raw : { ...raw, Schema_Version: contract.weeklyVersion }) : raw;
         const code = codeOf(it, weekly);
         const rawPhysical = it.Stock_Fisico !== undefined ? it.Stock_Fisico : it.stock_fisico;
         if (rawPhysical === null || rawPhysical === undefined || rawPhysical === '') { code.allExact = false; return; }

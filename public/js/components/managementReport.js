@@ -278,7 +278,7 @@
       ${signatures(roles)}`, footer);
   }
 
-  function renderCenter(inv, metrics, c) {
+  function renderCenter(inv, metrics, c, { omitPages = [] } = {}) {
     const s = metrics.summary || {};
     const i = indicators(c), overall = result(c);
     const list = (metrics.discrepanciesList || []).filter(item => item && typeof item === 'object');
@@ -370,7 +370,7 @@
     const conclusion = `El inventario de ${esc(name)} revisó ${qty(s.totalItemsAudited)} líneas y ${qty(c.units)} unidades del sistema, con resultado <b>${esc(overall.label.toLowerCase())}</b>. Al cierre, la exactitud es ${pct(i.units)} en unidades, ${pct(i.codes)} en códigos y ${pct(i.money)} en valor; la ubicación es ${pct(i.eru)}. ${differing ? `Quedan ${qty(differing)} ${differing === 1 ? 'línea' : 'líneas'} con diferencia: ${differencesText(c)}.` : 'No quedan líneas con diferencia.'}${c.damage.lines ? ` Las averías suman ${bs(c.damage.cost)} (${linesOf(c.damage)}).` : ''} Corresponde dar seguimiento a lo pendiente, conservar la evidencia y obtener las autorizaciones de ajuste antes del cierre administrativo.`;
     const closing = closingSheet({ right: small, footer: 'Este documento no reemplaza la autorización formal de un ajuste contable.', group: c, overall, helpers, conclusion,
       roles: [['Responsable de conteo', counters], ['Responsable de almacén', managers], ['Responsable de Inventarios', ['Humberto Alonso Rios Lino']]] });
-    return [page1, page2, page3, page4, ...annexes, closing].join('');
+    return [page1, page2, page3, page4, ...annexes, closing].filter((_, index) => !omitPages.includes(index)).join('');
   }
 
   function historyTable(c, inv) {
@@ -414,7 +414,7 @@
     return `<table data-split><thead><tr><th>Código</th><th>Descripción</th><th>Almacén</th><th>Ubicación</th><th class="num">Sistema</th><th class="num">Dif. final</th></tr></thead><tbody>${rows || '<tr><td colspan="6">Sin códigos en varias ubicaciones.</td></tr>'}</tbody></table>`;
   }
 
-  function renderConsolidated(inv, metrics, data) {
+  function renderConsolidated(inv, metrics, data, { omitPages = [] } = {}) {
     const centers = data.centers.map(c => ({ ...c, i: indicators(c), lvl: result(c) }));
     const pending = data.pendingCenters || [];
     const total = {
@@ -523,7 +523,7 @@
     const durations = centers.flatMap(c => c.durations || []);
     const pageTime = sheet('Tiempo para terminar cada inventario', period,
       panel(`${qty(durations.filter(row => row.finished && row.sameDay).length)} en un solo día · ${qty(durations.filter(row => row.finished && row.available && !row.sameDay).length)} en más de un día`, durationTable(durations, true), 'mr-plain'), DURATION_NOTE);
-    return [page1, page2, page3, page4, page5, page6, pageTime, closing].join('');
+    return [page1, page2, page3, page4, page5, page6, pageTime, closing].filter((_, index) => !omitPages.includes(index)).join('');
   }
 
   // ===== Monthly report: how the selected inventories of one month advanced, in general and by center. =====
@@ -736,15 +736,32 @@
   }
 
   function closureTable(model) {
+    const resultOf = list => {
+      if (!list.length) return null;
+      return lowestOf(indicators(model.asGroup(list)));
+    };
     const cell = list => {
       if (!list.length) return '<td class="mr-center mr-more">—</td>';
-      const value = lowestOf(indicators(model.asGroup(list)));
+      const value = resultOf(list);
       return `<td class="mr-cell lvl-${level(value).key}">${value === null ? '—' : pct(value)}</td>`;
     };
+    // The month is the arithmetic mean of each week's final result. Pooling every
+    // row first weights weeks with more stock more heavily and changes the meaning
+    // of the monthly average. ERU is intentionally not part of resultOf().
+    const averageCell = lists => {
+      const weeklyResults = lists.map(resultOf).filter(value => value !== null);
+      if (!weeklyResults.length) return '<td class="mr-center mr-more">—</td>';
+      const average = weeklyResults.reduce((total, value) => total + value, 0) / weeklyResults.length;
+      return `<td class="mr-cell lvl-${level(average).key}">${pct(average)}</td>`;
+    };
     const ofCenter = code => model.closures.filter(closure => closure.center === code);
-    const rows = model.centers.map(c => `<tr><th>${esc(c.name)}</th>${model.groups.map(key => cell(ofCenter(c.code).filter(closure => model.groupKey(closure) === key))).join('')}${cell(ofCenter(c.code))}</tr>`).join('');
+    const groupsOf = list => model.groups.map(key => list.filter(closure => model.groupKey(closure) === key));
+    const rows = model.centers.map(c => {
+      const closures = ofCenter(c.code);
+      return `<tr><th>${esc(c.name)}</th>${groupsOf(closures).map(cell).join('')}${averageCell(groupsOf(closures))}</tr>`;
+    }).join('');
     return `<table class="mr-heat" data-split><thead><tr><th>Centro</th>${model.groups.map(key => `<th>${esc(key)}</th>`).join('')}<th>Mes</th></tr></thead>
-      <tbody>${rows}</tbody><tfoot><tr><th>General</th>${model.groups.map(key => cell(model.closures.filter(closure => model.groupKey(closure) === key))).join('')}${cell(model.closures)}</tr></tfoot></table>`;
+      <tbody>${rows}</tbody><tfoot><tr><th>General</th>${groupsOf(model.closures).map(cell).join('')}${averageCell(groupsOf(model.closures))}</tr></tfoot></table>`;
   }
 
   // Codes counted by ABC class: general first, then each center.
@@ -776,6 +793,22 @@
     return `<table data-split><thead><tr><th>Centro</th>${mix.classes.map(name => `<th class="num">Clase ${esc(name)}</th>`).join('')}<th class="num">Códigos</th></tr></thead><tbody>${rows}</tbody></table>`;
   }
 
+  function monthlyEruSheet(right, reportData) {
+    const centers = reportData?.centers || [];
+    const total = {
+      evaluated: sum(centers, c => c.eru?.evaluated),
+      exact: sum(centers, c => c.eru?.exact),
+      causes: Object.fromEntries(CAUSE_KEYS.map(key => [key, sum(centers, c => c.eru?.causes?.[key])]))
+    };
+    return sheet('Consolidado ERU', right, `
+      <div class="mr-row mr-c13">
+        ${kpi({ label: 'Ubicación correcta (ERU)', value: pct(ratio(total.exact, total.evaluated)), line: `${qty(total.exact)} de ${qty(total.evaluated)} códigos por almacén`, cls: 'top-info' })}
+        ${panel('Causas de la baja', causeTable(total))}
+      </div>
+      ${panel('Resultado por centro', `${eruGroups('Centro', centers)}${causeLegend}`, 'mr-plain')}`,
+    'Cada código se evalúa por almacén. ERU se presenta como indicador independiente y no forma parte del resultado ERI.');
+  }
+
   function renderMonthly(data) {
     const model = monthlyModel(data);
     const label = monthLabel(data.month);
@@ -798,24 +831,24 @@
       </div>
       ${panel('Avance del mes · líneas contadas e inventarios cerrados, porcentaje acumulado', progressChart(model), 'mr-interactive')}
       ${panel('Avance de cada centro', progressTable(model), 'mr-plain')}`, `${scope} Cada línea cuenta el día de su primer conteo; cada inventario, el día de su cierre.`);
-    const pageLines = model.centers.length ? sheet('Avance de cada centro día a día', right,
-      panel('Líneas contadas acumuladas · una línea por centro', centersChart(model), 'mr-interactive'),
-      'Cada punto es el porcentaje de líneas del centro ya contadas al final de ese día.') : '';
     const page2 = sheet('Resultado de cada inventario cerrado', right, `
       ${panel('Resultado en el día de cada cierre · general o un centro', closureChart(model), 'mr-interactive')}
       ${panel('Resultado de cada centro por terminación', `${scaleLegend}${closureTable(model)}`, 'mr-plain')}`,
       'Resultado: el menor de unidades, códigos y valor correctos. Solo cuentan los inventarios cerrados.');
-    const page2b = model.centers.length ? sheet('Avance por centro', right, centerCharts(model),
-      'Cada centro con sus dos gráficos fijos, para el PDF. Resultado: el menor de unidades, códigos y valor correctos.') : '';
     const mix = classRows(model);
     const page3 = sheet('Clasificación de los códigos inventariados', right, `
       ${panel('Porcentaje de códigos de cada clase · general y por centro', classChart(mix), 'mr-interactive')}
       ${panel('Detalle por centro', classTable(mix), 'mr-plain')}`, 'Porcentaje sobre los códigos por almacén revisados en los inventarios cerrados del mes, según la clasificación ABC del inventario.');
     const current = data.current?.reportData;
     const inv = { id: `MENSUAL-${data.month}`, name: `Informe mensual ${label}`, center: current?.centers?.[0]?.center || '', type: data.type || 'TODOS', status: 'COMPLETO' };
+    // These are the original report sheets 7–10: omit detail pages 2–5 after
+    // removing monthly sheets 2 and 4 above. The consolidated report's old ERU
+    // sheet is omitted too because the new monthly ERU sheet replaces it.
     const detail = !current?.centers?.length ? sheet(`Detalle de ${label}`, right, `<p class="mr-empty">No hay inventarios cerrados creados en ${esc(label)}.</p>`, 'Sin datos para el detalle del mes.')
-      : current.centers.length > 1 ? renderConsolidated(inv, data.current, current) : renderCenter(inv, data.current, current.centers[0]);
-    return [page1, pageLines, page2, page2b, page3, detail].join('');
+      : current.centers.length > 1 ? renderConsolidated(inv, data.current, current, { omitPages: [1, 2, 3, 4, 5] })
+        : renderCenter(inv, data.current, current.centers[0], { omitPages: [1, 2, 3, 4] });
+    const eru = monthlyEruSheet(right, current);
+    return [page1, page2, page3, eru, detail].join('');
   }
   // A date-only value is that calendar day, not midnight UTC.
   const countDayOf = value => {
