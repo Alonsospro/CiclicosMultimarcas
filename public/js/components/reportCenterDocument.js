@@ -58,7 +58,7 @@
     if (!metricsReport) return '<div class="mr-report"></div>';
     if (report.kind === 'MENSUAL' && metricsReport.renderMonthly) {
       return metricsReport.renderMonthly({ month: report.ref, type: report.type, center: report.center,
-        selectedInventories: report.selectedInventories || [], current: report.metrics });
+        selectedInventories: report.selectedInventories, current: report.metrics });
     }
     const inv = report.selectedInventory || { id: `${report.kind}-${report.ref}`, name: report.label, center: report.center, type: report.type };
     return metricsReport.render(inv, report.metrics);
