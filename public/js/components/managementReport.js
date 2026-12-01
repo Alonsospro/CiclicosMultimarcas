@@ -23,7 +23,8 @@
   const decimal = value => num(value).toLocaleString('es-BO', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const bs = value => `Bs ${decimal(value)}`;
   // Truncated so a value below a threshold never prints as if it had reached it.
-  const pct = value => value === null ? 'No disponible' : `${(Math.floor(value * 100) / 100).toLocaleString('es-BO', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`;
+  const pct = value => value === null || value === undefined || value === '' || !Number.isFinite(Number(value))
+    ? 'No disponible' : `${(Math.floor(Number(value) * 100) / 100).toLocaleString('es-BO', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`;
   const ratio = (part, whole) => {
     if (part === null || part === undefined || part === '' || whole === null || whole === undefined || whole === '') return null;
     const numerator = Number(part), denominator = Number(whole);
@@ -536,7 +537,8 @@
   const monthLabel = key => { const [year, month] = String(key).split('-'); return `${MONTH_NAMES[Number(month) - 1] || ''} ${year || ''}`.trim(); };
   const dayLabel = day => { const [, month, date] = String(day).split('-'); return `${date}/${month}`; };
   // The result of a group is its lowest indicator, the same one that sets its compliance level.
-  const lowestOf = i => [i.units, i.codes, i.money].some(value => value === null) ? null : Math.min(i.units, i.codes, i.money);
+  const lowestOf = i => [i.units, i.codes, i.money].some(value => value === null || value === undefined || value === '' || !Number.isFinite(Number(value)))
+    ? null : Math.min(...[i.units, i.codes, i.money].map(Number));
   const share = value => `${num(value).toLocaleString('es-BO', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`;
   const byCode = (a, b) => String(a.code).localeCompare(String(b.code), 'es', { numeric: true });
   const CLASS_COLORS = { A: '#2a7de1', B: '#f07030', C: '#0aa889' };
