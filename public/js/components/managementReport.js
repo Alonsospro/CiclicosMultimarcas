@@ -535,11 +535,16 @@
   // ===== Monthly report: how the selected inventories of one month advanced, in general and by center. =====
   const MONTH_NAMES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
   const monthLabel = key => { const [year, month] = String(key).split('-'); return `${MONTH_NAMES[Number(month) - 1] || ''} ${year || ''}`.trim(); };
-  const dayLabel = day => { const [, month, date] = String(day).split('-'); return `${date}/${month}`; };
+  const dayLabel = day => {
+    const parts = String(day || '').split('-');
+    return parts.length >= 3 && parts[1] && parts[2] ? `${parts[2]}/${parts[1]}` : '—';
+  };
   // Some legacy closures only have the units indicator. Use every valid
   // indicator available rather than blanking the whole result when one is absent.
   const lowestOf = i => {
-    const available = [i.units, i.codes, i.money].filter(value => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value))).map(Number);
+    if (!i) return null;
+    const source = Array.isArray(i) ? i : [i.units, i.codes, i.money];
+    const available = source.filter(value => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value))).map(Number);
     return available.length ? Math.min(...available) : null;
   };
   const share = value => `${num(value).toLocaleString('es-BO', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`;
@@ -699,10 +704,7 @@
       units: mean(list.map(closure => closureIndicators(closure).units).filter(value => value !== null)),
       codes: mean(list.map(closure => closureIndicators(closure).codes).filter(value => value !== null)),
       money: mean(list.map(closure => closureIndicators(closure).money).filter(value => value !== null)),
-      result: mean(list.map(closure => {
-        const values = closureIndicators(closure);
-        return lowestOf([values.units, values.codes, values.money]);
-      }).filter(value => value !== null))
+      result: mean(list.map(closure => lowestOf(closureIndicators(closure))).filter(value => value !== null))
     } : null);
     const names = view.perDay.map(list => list.map(closure => `${closure.type || 'Inventario'} · ${closure.name || closure.id} · ${model.groupKey(closure)}`).join(', '));
     const line = (key, label, color, extra = {}) => {
@@ -754,10 +756,7 @@
   }
 
   function closureTable(model) {
-    const resultOf = closure => {
-      const indicatorsForClosure = closureIndicators(closure);
-      return lowestOf([indicatorsForClosure.units, indicatorsForClosure.codes, indicatorsForClosure.money]);
-    };
+    const resultOf = closure => lowestOf(closureIndicators(closure));
     const rows = model.closures.map(closure => {
       const result = resultOf(closure);
       const center = model.centers.find(item => item.code === closure.center);

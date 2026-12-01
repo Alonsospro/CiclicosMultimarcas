@@ -728,7 +728,7 @@ test('the monthly report holds only the selected month and how it advanced day b
 test('the monthly charts show the month in general and for each center, without other months', async () => {
   const html = report.renderMonthly(await monthly(monthlyInventories(), '2026-10'));
   const titles = [...html.matchAll(/<header class="mr-band"><b>([^<]*)/g)].map(match => match[1]);
-  assert.deepEqual(titles.slice(0, 5), ['Informe mensual · Octubre 2026', 'Avance de cada centro día a día', 'Resultado de cada inventario cerrado', 'Avance por centro', 'Clasificación de los códigos inventariados']);
+  assert.deepEqual(titles.slice(0, 5), ['Informe mensual · Octubre 2026', 'Resultado de cada inventario cerrado', 'Clasificación de los códigos inventariados', 'Consolidado ERU', 'Consolidado nacional · 3 centros']);
   assert.ok(titles.some(title => title.startsWith('Consolidado nacional')), 'the month detail follows');
   assert.doesNotMatch(html, /Septiembre|mes anterior|Mejoró|Empeoró/);
   // One view per center plus the general one, in each chart.
@@ -745,13 +745,15 @@ test('the monthly charts show the month in general and for each center, without 
   assert.match(general, /<circle [^>]*fill="#2a7de1"/);
   assert.doesNotMatch(general, /fill-opacity/);
   assert.match(general, />75%<\/text>/, '3 of 4 inventories closed');
-  // One line with markers per center, and results on the day each inventory closed.
-  const lines = html.slice(html.indexOf('<b>Avance de cada centro día a día</b>'), html.indexOf('<b>Resultado de cada inventario cerrado</b>'));
-  assert.deepEqual([...lines.matchAll(/<g data-series="(c-\d+)">/g)].map(m => m[1]), ['c-1120', 'c-1160']);
-  const results = html.slice(html.indexOf('<b>Resultado de cada inventario cerrado</b>'));
-  assert.match(results, /<title>General · 05\/10 \(T1 1160\) · resultado: /);
-  assert.match(results, /<title>General · 13\/10 \(T2 1160\) · resultado: /);
-  assert.match(html, /<th>T1<\/th><th>T2<\/th><th>Mes<\/th>/);
+  // Results on the day each inventory closed, plus the Resultado final table and average footer.
+  const results = html.slice(html.indexOf('<b>Resultado de cada inventario cerrado</b>'), html.indexOf('<b>Clasificación de los códigos inventariados</b>'));
+  assert.match(results, /<title>General · 05\/10 \([^)]*INV-1160-1 · T1\) · resultado: 50,00%<\/title>/);
+  assert.match(results, /<title>General · 13\/10 \([^)]*INV-1160-2 · T2\) · resultado: 100,00%<\/title>/);
+  assert.match(results, /<th>Centro<\/th><th>Semana<\/th><th>Inventario<\/th><th>Tipo<\/th><th>Fecha de cierre<\/th><th>Resultado final<\/th>/);
+  assert.doesNotMatch(results, />No disponible</);
+  assert.match(results, />INV-1160-1<.*?<td class="mr-cell lvl-no">50,00%<\/td>/);
+  assert.match(results, />INV-1160-2<.*?<td class="mr-cell lvl-perfect">100,00%<\/td>/);
+  assert.match(results, />Promedio de todos los inventarios cerrados \(3\)<\/th><td class="mr-cell lvl-no">83,33%<\/td>/);
   // Lines are drawn with SVG attributes only, so the PDF capture keeps them; extra indicators start hidden.
   const chart = html.slice(html.indexOf('<svg class="mr-lines"'), html.indexOf('</svg>') + 6);
   assert.doesNotMatch(chart, /\sclass="(?!mr-lines")/);
@@ -773,16 +775,11 @@ test('lines counted stay visible when they reach the same value as the closures,
   assert.equal(new Set(labels).size, labels.length, 'never two value labels on the same day');
 });
 
-test('the PDF gets fixed charts for every center, since it keeps only what is on screen', async () => {
+test('the monthly report keeps only the streamlined sheets and omits redundant detail pages', async () => {
   const html = report.renderMonthly(await monthly(monthlyInventories(), '2026-10'));
   const titles = [...html.matchAll(/<header class="mr-band"><b>([^<]*)/g)].map(match => match[1]);
-  assert.equal(titles[3], 'Avance por centro');
-  const start = html.indexOf('<b>Avance por centro</b>');
-  const centers = html.slice(start, html.indexOf('</section><section class="mr-sheet"', start));
-  assert.deepEqual([...centers.matchAll(/<section class="mr-panel mr-center-block"><h3>([^<]*)/g)].map(match => match[1].trim()), ['1120 - Centro 1120', '1160 - Centro 1160']);
-  assert.equal((centers.match(/<svg class="mr-lines"/g) || []).length, 4, 'two charts per center');
-  assert.doesNotMatch(centers, /display:none|data-mr-|data-pick/, 'nothing hidden and no buttons');
-  assert.match(centers, /3 de 4 líneas contadas · 1 de 2 inventarios cerrados/);
+  assert.equal(titles[3], 'Consolidado ERU');
+  assert.doesNotMatch(html, /<b>Avance de cada centro día a día<\/b>|<b>Avance por centro<\/b>/);
 });
 
 test('a month without selected inventories says so', async () => {
