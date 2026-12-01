@@ -16,6 +16,13 @@ router.get('/', authenticate, restrictCenter, async (req, res) => {
     const files = storagePath.listFiles(historyDir).filter(f => f.endsWith('.json'));
     const list = [];
     const seenKeys = new Set();
+    const inventoryRecords = new Map();
+    try {
+      storagePath.listFiles(storagePath.getInventoriesDirectory()).filter(f => f.endsWith('.json')).forEach(file => {
+        const inventory = storagePath.readJson(path.join(storagePath.getInventoriesDirectory(), file), null);
+        if (inventory?.id) inventoryRecords.set(String(inventory.id).toLowerCase().trim(), inventory);
+      });
+    } catch (_) {}
 
     // Map existing valid local snapshots first (excluding deleted snapshots)
     const validSnapshotsMap = new Map();
@@ -87,6 +94,8 @@ router.get('/', authenticate, restrictCenter, async (req, res) => {
             continue;
           }
 
+          const linkedInventory = inventoryRecords.get(String(item.inventoryId || localSnapshot?.inventoryId || '').toLowerCase().trim());
+
           if (dedupeKey) seenKeys.add(dedupeKey);
           if (item.fileId) seenKeys.add(String(item.fileId).toLowerCase().trim());
           if (item.inventoryId) seenKeys.add(String(item.inventoryId).toLowerCase().trim());
@@ -97,6 +106,8 @@ router.get('/', authenticate, restrictCenter, async (req, res) => {
             fileName: item.fileName || (localSnapshot ? localSnapshot.fileName : 'Inventario'),
             logicalPath: item.logicalPath || (localSnapshot ? localSnapshot.logicalPath : null),
             inventoryId: item.inventoryId || item.fileId || (localSnapshot ? localSnapshot.inventoryId : null),
+            inventoryName: item.inventoryName || localSnapshot?.inventoryName || localSnapshot?.name || linkedInventory?.name || null,
+            createdAt: item.createdAt || localSnapshot?.createdAt || linkedInventory?.createdAt || null,
             type: item.type || (localSnapshot ? localSnapshot.type : 'CICLICO'),
             center: item.center || (localSnapshot ? localSnapshot.center : '1120'),
             closedBy: item.closedBy || (localSnapshot ? localSnapshot.closedBy : 'Admin / GAS'),
@@ -136,6 +147,8 @@ router.get('/', authenticate, restrictCenter, async (req, res) => {
         fileName: record.fileName || f,
         logicalPath: record.logicalPath,
         inventoryId: record.inventoryId,
+        inventoryName: record.inventoryName || record.name || null,
+        createdAt: record.createdAt || record.inventoryCreatedAt || null,
         type: record.type || 'CICLICO',
         center: record.center || '1120',
         closedBy: record.closedBy || 'Administrador',

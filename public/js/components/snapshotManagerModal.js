@@ -31,10 +31,22 @@ window.SnapshotManagerModal = {
     }
   },
 
+  esc(value) {
+    return String(value ?? '').replace(/[&<>"']/g, character => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[character]));
+  },
+
   async loadSnapshots() {
     const tbody = document.getElementById('tbody-manage-snapshots');
     const badgeCount = document.getElementById('badge-snapshots-count');
     if (!tbody) return;
+    tbody.onclick = event => {
+      const button = event.target.closest('[data-snapshot-index]');
+      if (!button) return;
+      const item = this.snapshots[Number(button.dataset.snapshotIndex)];
+      if (item) this.deleteSnapshot(item.fileId, item.fileName, item.inventoryId);
+    };
 
     tbody.innerHTML = `
       <tr>
@@ -69,29 +81,31 @@ window.SnapshotManagerModal = {
       }
 
       tbody.innerHTML = list.map((item, idx) => {
-        const closedDate = item.closedAt ? new Date(item.closedAt).toLocaleString() : 'Fecha no registrada';
-        const fileIdEscaped = (item.fileId || '').replace(/'/g, "\\'");
-        const fileNameEscaped = (item.fileName || '').replace(/'/g, "\\'");
-        const invIdEscaped = (item.inventoryId || '').replace(/'/g, "\\'");
+        const inventoryId = item.inventoryId || 'Código no registrado';
+        const fileId = item.fileId || 'ID no registrado';
+        const inventoryName = item.inventoryName || item.name || 'Nombre no registrado';
+        const createdAt = item.createdAt || item.creationDate || '';
+        const createdDate = createdAt && Number.isFinite(new Date(createdAt).getTime())
+          ? new Intl.DateTimeFormat('es-BO', { timeZone: 'America/La_Paz', dateStyle: 'medium', timeStyle: 'short' }).format(new Date(createdAt))
+          : 'Fecha no registrada';
 
         return `
           <tr id="snap-row-${idx}">
             <td>
-              <strong style="color: var(--text-main); display: flex; align-items: center; gap: 0.4rem;">
-                <i class="fa-solid fa-file-excel" style="color: #22c55e;"></i>
-                ${item.fileName}
-              </strong>
-              <small style="color: var(--text-muted); font-family: monospace; font-size: 0.72rem; display: block;">
-                ID: ${item.fileId}
-              </small>
+              <strong style="color: var(--text-main); font-family: monospace;">${this.esc(inventoryId)}</strong>
+              <small style="color: var(--text-muted); font-family: monospace; font-size: 0.72rem; display: block; overflow-wrap:anywhere;">Drive ID: ${this.esc(fileId)}</small>
             </td>
-            <td><span class="badge badge-info">${item.center}</span></td>
-            <td><span class="badge badge-neutral">${window.InventoryTypeLabel?.label(item.type) ?? item.type}</span></td>
-            <td><strong style="color: var(--primary);">${item.totalItems}</strong> <small style="color: var(--text-muted);">ítems</small></td>
-            <td><small style="color: var(--text-muted);">${closedDate}</small></td>
+            <td>
+              <strong style="color: var(--text-main); display:flex; align-items:center; gap:0.4rem; overflow-wrap:anywhere;">
+                <i class="fa-solid fa-boxes-stacked" style="color:var(--primary);"></i>${this.esc(inventoryName)}
+              </strong>
+              <small style="color:var(--text-muted); display:block; overflow-wrap:anywhere;">${this.esc(item.fileName || '')}</small>
+            </td>
+            <td><span class="badge badge-info">${this.esc(item.center || 'Centro no registrado')}</span></td>
+            <td><span class="badge badge-neutral">${this.esc(window.InventoryTypeLabel?.label(item.type) ?? item.type ?? 'Tipo no registrado')}</span></td>
+            <td><small style="color: var(--text-muted);">${this.esc(createdDate)}</small></td>
             <td style="text-align: right;">
-              <button type="button" class="btn btn-danger btn-sm"
-                onclick="window.SnapshotManagerModal.deleteSnapshot('${fileIdEscaped}', '${fileNameEscaped}', '${invIdEscaped}')"
+              <button type="button" class="btn btn-danger btn-sm" data-snapshot-index="${idx}"
                 title="Eliminar snapshot y depurar datos de cálculo (Exclusivo Alonso)"
                 style="background: rgba(239, 68, 68, 0.15); border: 1px solid rgba(239, 68, 68, 0.5); color: #f87171; padding: 0.35rem 0.65rem;">
                 <i class="fa-solid fa-trash-can"></i> Borrar
@@ -105,7 +119,7 @@ window.SnapshotManagerModal = {
         <tr>
           <td colspan="6" style="text-align:center; padding: 2rem; color: var(--danger);">
             <i class="fa-solid fa-circle-exclamation" style="margin-right: 0.4rem;"></i>
-            Error al consultar snapshots: ${err.message}
+            Error al consultar snapshots: ${this.esc(err.message)}
           </td>
         </tr>
       `;
