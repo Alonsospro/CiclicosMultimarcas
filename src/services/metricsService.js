@@ -145,7 +145,7 @@ function monthTimeline(inventories, closures, isClosed) {
   });
   return {
     centers,
-    closures: closures.map(closure => ({ id: closure.id, name: closure.name, type: closure.type || '', center: closure.center || 'GENERAL', number: closure.number || '', date: closure.date,
+    closures: closures.map(closure => ({ id: closure.id, name: closure.name, type: closure.type || '', center: closure.center || 'GENERAL', number: closure.number || '', date: closure.date, eri: closure.eri,
       totalUnits: closure.totalUnits, exactUnits: closure.exactUnits, totalCodes: closure.totalCodes, exactCodes: closure.exactCodes,
       totalValue: closure.totalValue, exactValue: closure.exactValue }))
   };
