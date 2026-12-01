@@ -536,9 +536,12 @@
   const MONTH_NAMES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
   const monthLabel = key => { const [year, month] = String(key).split('-'); return `${MONTH_NAMES[Number(month) - 1] || ''} ${year || ''}`.trim(); };
   const dayLabel = day => { const [, month, date] = String(day).split('-'); return `${date}/${month}`; };
-  // The result of a group is its lowest indicator, the same one that sets its compliance level.
-  const lowestOf = i => [i.units, i.codes, i.money].some(value => value === null || value === undefined || value === '' || !Number.isFinite(Number(value)))
-    ? null : Math.min(...[i.units, i.codes, i.money].map(Number));
+  // Some legacy closures only have the units indicator. Use every valid
+  // indicator available rather than blanking the whole result when one is absent.
+  const lowestOf = i => {
+    const available = [i.units, i.codes, i.money].filter(value => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value))).map(Number);
+    return available.length ? Math.min(...available) : null;
+  };
   const share = value => `${num(value).toLocaleString('es-BO', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`;
   const byCode = (a, b) => String(a.code).localeCompare(String(b.code), 'es', { numeric: true });
   const CLASS_COLORS = { A: '#2a7de1', B: '#f07030', C: '#0aa889' };
