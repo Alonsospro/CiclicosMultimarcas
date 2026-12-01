@@ -3,6 +3,7 @@ window.SnapshotManagerModal = {
   snapshots: [],
   selectedFileIds: new Set(),
   initialized: false,
+  searchQuery: '',
 
   init() {
     if (this.initialized) return;
@@ -21,16 +22,29 @@ window.SnapshotManagerModal = {
       this.updateSelectionControls();
     });
     document.getElementById('select-all-snapshots')?.addEventListener('change', event => {
+      const visibleIndexes = [...(document.getElementById('tbody-manage-snapshots')?.querySelectorAll('tr[id^="snap-row-"]') || [])]
+        .filter(row => !row.hidden)
+        .map(row => Number(row.id.replace('snap-row-', '')));
       if (event.target.checked) {
-        this.snapshots.forEach(item => {
+        visibleIndexes.forEach(index => {
+          const item = this.snapshots[index];
           const id = String(item.fileId || item.inventoryId || '');
           if (id) this.selectedFileIds.add(id);
         });
-      } else this.selectedFileIds.clear();
+      } else {
+        visibleIndexes.forEach(index => {
+          const item = this.snapshots[index];
+          this.selectedFileIds.delete(String(item?.fileId || item?.inventoryId || ''));
+        });
+      }
       this.renderSelectionState();
     });
     document.getElementById('btn-delete-selected-snapshots')?.addEventListener('click', () => this.deleteSelectedSnapshots());
     document.getElementById('btn-close-snapshot-manager')?.addEventListener('click', () => this.close());
+    document.getElementById('snapshot-search-input')?.addEventListener('input', event => {
+      this.searchQuery = event.target.value || '';
+      this.filterSnapshots();
+    });
   },
 
   open() {
@@ -103,9 +117,11 @@ window.SnapshotManagerModal = {
         const createdDate = createdAt && Number.isFinite(new Date(createdAt).getTime())
           ? new Intl.DateTimeFormat('es-BO', { timeZone: 'America/La_Paz', dateStyle: 'medium', timeStyle: 'short' }).format(new Date(createdAt))
           : 'Fecha no registrada';
+        const searchText = [inventoryId, fileId, item.center, window.InventoryTypeLabel?.label(item.type) ?? item.type, createdDate]
+          .filter(Boolean).join(' ');
 
         return `
-          <tr id="snap-row-${idx}">
+          <tr id="snap-row-${idx}" data-snapshot-search="${this.esc(searchText)}">
             <td style="text-align:center;"><input type="checkbox" data-snapshot-select="${idx}" aria-label="Seleccionar snapshot ${this.esc(inventoryId)}"></td>
             <td>
               <strong style="color: var(--text-main); font-family: monospace;">${this.esc(inventoryId)}</strong>
@@ -124,6 +140,7 @@ window.SnapshotManagerModal = {
           </tr>
         `;
       }).join('');
+      this.filterSnapshots();
       this.updateSelectionControls();
     } catch (err) {
       tbody.innerHTML = `
@@ -138,18 +155,47 @@ window.SnapshotManagerModal = {
   },
 
   updateSelectionControls() {
-    const count = this.selectedFileIds.size;
     const countLabel = document.getElementById('snapshot-selection-count');
     const deleteButton = document.getElementById('btn-delete-selected-snapshots');
     const selectAll = document.getElementById('select-all-snapshots');
-    const allIds = this.snapshots.map(item => String(item.fileId || item.inventoryId || '')).filter(Boolean);
-    const selectedVisible = allIds.filter(id => this.selectedFileIds.has(id)).length;
-    if (countLabel) countLabel.textContent = `${selectedVisible} seleccionado${selectedVisible === 1 ? '' : 's'}`;
-    if (deleteButton) deleteButton.disabled = selectedVisible === 0;
+    const visibleRows = [...(document.getElementById('tbody-manage-snapshots')?.querySelectorAll('tr[id^="snap-row-"]') || [])]
+      .filter(row => !row.hidden);
+    const visibleIds = visibleRows.map(row => {
+      const item = this.snapshots[Number(row.id.replace('snap-row-', ''))];
+      return String(item?.fileId || item?.inventoryId || '');
+    }).filter(Boolean);
+    const selectedVisible = visibleIds.filter(id => this.selectedFileIds.has(id)).length;
+    if (countLabel) countLabel.textContent = `${this.selectedFileIds.size} seleccionado${this.selectedFileIds.size === 1 ? '' : 's'}`;
+    if (deleteButton) deleteButton.disabled = this.selectedFileIds.size === 0;
     if (selectAll) {
-      selectAll.checked = allIds.length > 0 && selectedVisible === allIds.length;
-      selectAll.indeterminate = selectedVisible > 0 && selectedVisible < allIds.length;
+      selectAll.checked = visibleIds.length > 0 && selectedVisible === visibleIds.length;
+      selectAll.indeterminate = selectedVisible > 0 && selectedVisible < visibleIds.length;
     }
+  },
+
+  filterSnapshots() {
+    const tbody = document.getElementById('tbody-manage-snapshots');
+    if (!tbody) return;
+    const normalize = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('es-BO').trim();
+    const query = normalize(this.searchQuery);
+    const rows = [...tbody.querySelectorAll('tr[id^="snap-row-"]')];
+    let visibleCount = 0;
+    rows.forEach(row => {
+      const matches = !query || normalize(row.dataset.snapshotSearch).includes(query);
+      row.hidden = !matches;
+      if (matches) visibleCount++;
+    });
+    let emptyRow = tbody.querySelector('[data-search-empty]');
+    if (!emptyRow && rows.length) {
+      emptyRow = document.createElement('tr');
+      emptyRow.dataset.searchEmpty = 'true';
+      emptyRow.innerHTML = '<td colspan="6" style="text-align:center; padding:1.5rem; color:var(--text-muted);">No hay snapshots que coincidan con la búsqueda.</td>';
+      tbody.appendChild(emptyRow);
+    }
+    if (emptyRow) emptyRow.hidden = rows.length === 0 || visibleCount > 0;
+    const resultsCount = document.getElementById('snapshot-search-results-count');
+    if (resultsCount) resultsCount.textContent = query ? `${visibleCount} resultado${visibleCount === 1 ? '' : 's'}` : '';
+    this.updateSelectionControls();
   },
 
   renderSelectionState() {
