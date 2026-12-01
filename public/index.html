@@ -2994,79 +2994,6 @@
     </div>
   </div>
 
-  <!-- Modal: Administración y Borrado de Snapshots (Exclusivo Alonso) -->
-  <div class="modal-overlay" id="modal-manage-snapshots">
-    <div class="modal-container" style="max-width: 860px; width: 95%; max-height: 90vh; display: flex; flex-direction: column;">
-      <div class="modal-header" style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border-glass); padding: 1rem 1.25rem;">
-        <div style="display: flex; align-items: center; gap: 0.75rem;">
-          <div style="background: rgba(239, 68, 68, 0.15); color: #ef4444; width: 38px; height: 38px; border-radius: var(--radius-sm); display: flex; align-items: center; justify-content: center; font-size: 1.15rem;">
-            <i class="fa-solid fa-trash-can-arrow-up"></i>
-          </div>
-          <div>
-            <h3 class="modal-title" style="margin: 0; font-size: 1.1rem; font-weight: 700; color: var(--text-main); display: flex; align-items: center; gap: 0.5rem;">
-              Administración de Snapshots
-              <span class="badge badge-danger" style="font-size: 0.68rem; text-transform: uppercase;">Exclusivo Alonso</span>
-            </h3>
-            <p style="margin: 0; font-size: 0.78rem; color: var(--text-muted);">
-              Borrado definitivo de cortes históricos y depuración de datos de cálculo para consolidados
-            </p>
-          </div>
-        </div>
-        <button type="button" class="btn-close" data-close-modal="modal-manage-snapshots" title="Cerrar">&times;</button>
-      </div>
-
-      <div class="modal-body" style="padding: 1.25rem; overflow-y: auto; flex: 1;">
-        <!-- Info alert -->
-        <div style="background: rgba(239, 68, 68, 0.08); border: 1px solid rgba(239, 68, 68, 0.25); border-radius: var(--radius-md); padding: 0.85rem 1rem; margin-bottom: 1.25rem; display: flex; gap: 0.75rem; align-items: flex-start;">
-          <i class="fa-solid fa-shield-halved" style="color: #ef4444; font-size: 1.25rem; margin-top: 0.15rem;"></i>
-          <div style="font-size: 0.83rem; color: var(--text-main); line-height: 1.45;">
-            <strong>Permiso exclusivo de Alonso:</strong> Solo desde este perfil puedes eliminar snapshots. Al borrar un snapshot se eliminará permanentemente de las métricas y del historial, y se depurarán automáticamente los datos de cálculo para evitar alteraciones en los consolidados operativos y financieros.
-          </div>
-        </div>
-
-        <!-- Snapshots Table Card -->
-        <div class="card" style="padding: 0; overflow: hidden; border: 1px solid var(--border-glass);">
-          <div style="display: flex; justify-content: space-between; align-items: center; padding: 0.75rem 1rem; background: var(--bg-surface); border-bottom: 1px solid var(--border-glass);">
-            <div style="font-weight: 600; font-size: 0.88rem; color: var(--text-main); display: flex; align-items: center; gap: 0.5rem;">
-              <span>Snapshots Registrados</span>
-              <span id="badge-snapshots-count" class="badge badge-neutral" style="font-size: 0.72rem;">0 snapshot(s)</span>
-            </div>
-            <div style="display: flex; gap: 0.5rem;">
-              <button type="button" class="btn btn-secondary btn-sm" onclick="window.SnapshotManagerModal.loadSnapshots()" title="Refrescar listado" style="padding: 0.3rem 0.6rem; font-size: 0.78rem;">
-                <i class="fa-solid fa-arrows-rotate"></i> Actualizar
-              </button>
-            </div>
-          </div>
-
-          <div class="table-responsive" style="max-height: 460px;">
-            <table class="data-table" style="width: 100%; min-width: 900px; margin: 0;">
-              <thead>
-                <tr>
-                  <th>ID / Código</th>
-                  <th>Nombre del inventario</th>
-                  <th>Centro</th>
-                  <th>Tipo</th>
-                  <th>Fecha de creación</th>
-                  <th style="text-align: right;">Acción</th>
-                </tr>
-              </thead>
-              <tbody id="tbody-manage-snapshots">
-                <!-- Rendered dynamically -->
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-
-      <div class="modal-footer" style="display: flex; justify-content: space-between; align-items: center; padding: 0.85rem 1.25rem; border-top: 1px solid var(--border-glass); background: var(--bg-surface);">
-        <button type="button" class="btn btn-warning btn-sm" id="btn-purge-recalc-snapshots" onclick="window.SnapshotManagerModal.purgeAndRecalculate()" style="display: flex; align-items: center; gap: 0.4rem;">
-          <i class="fa-solid fa-rotate"></i> Depurar y Recalcular Consolidados Ahora
-        </button>
-        <button type="button" class="btn btn-secondary btn-sm" data-close-modal="modal-manage-snapshots">Cerrar</button>
-      </div>
-    </div>
-  </div>
-
   <!-- Toast Container -->
   <div id="toast-container"></div>
 
@@ -3094,7 +3021,7 @@
 
   <script src="/js/components/managementReport.js?v=monthly-inventory-details-4"></script>
   <script src="/js/components/metricsReportModal.js?v=reports-1"></script>
-  <script src="/js/components/snapshotManagerModal.js?v=snapshot-details-1"></script>
+  <script src="/js/components/snapshotManagerModal.js?v=snapshot-window-multi-1"></script>
   <script src="/js/components/counterReliabilityPanel.js?v=1.0"></script>
   <script src="/js/views/dashboardView.js?v=center-trend-1"></script>
   <script src="/js/components/reportCenterDocument.js?v=metrics-model-1"></script>

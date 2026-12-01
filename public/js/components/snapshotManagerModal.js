@@ -1,9 +1,36 @@
 // Modal Component: Snapshot Manager (Exclusive to Alonso)
 window.SnapshotManagerModal = {
   snapshots: [],
+  selectedFileIds: new Set(),
+  initialized: false,
 
   init() {
+    if (this.initialized) return;
+    this.initialized = true;
     window.openSnapshotManagerModal = () => this.open();
+    const tbody = document.getElementById('tbody-manage-snapshots');
+    tbody?.addEventListener('change', event => {
+      const input = event.target.closest('[data-snapshot-select]');
+      if (!input) return;
+      const item = this.snapshots[Number(input.dataset.snapshotSelect)];
+      const id = String(item?.fileId || item?.inventoryId || '');
+      if (!id) return;
+      if (input.checked) this.selectedFileIds.add(id);
+      else this.selectedFileIds.delete(id);
+      input.closest('tr')?.classList.toggle('snapshot-row-selected', input.checked);
+      this.updateSelectionControls();
+    });
+    document.getElementById('select-all-snapshots')?.addEventListener('change', event => {
+      if (event.target.checked) {
+        this.snapshots.forEach(item => {
+          const id = String(item.fileId || item.inventoryId || '');
+          if (id) this.selectedFileIds.add(id);
+        });
+      } else this.selectedFileIds.clear();
+      this.renderSelectionState();
+    });
+    document.getElementById('btn-delete-selected-snapshots')?.addEventListener('click', () => this.deleteSelectedSnapshots());
+    document.getElementById('btn-close-snapshot-manager')?.addEventListener('click', () => this.close());
   },
 
   open() {
@@ -12,23 +39,19 @@ window.SnapshotManagerModal = {
       return;
     }
 
-    if (window.ModalHelper && typeof window.ModalHelper.open === 'function') {
-      window.ModalHelper.open('modal-manage-snapshots');
-    } else {
-      const modal = document.getElementById('modal-manage-snapshots');
-      if (modal) modal.classList.add('active');
+    if (document.getElementById('snapshot-manager-page')) {
+      this.loadSnapshots();
+      return;
     }
 
-    this.loadSnapshots();
+    const snapshotWindow = window.open('/snapshots.html', 'nibolSnapshotManager',
+      'width=1280,height=860,resizable=yes,scrollbars=yes');
+    if (!snapshotWindow) window.Toast?.danger('El navegador bloqueó la ventana de snapshots. Permite ventanas emergentes para este sitio e inténtalo de nuevo.');
+    else snapshotWindow.focus();
   },
 
   close() {
-    if (window.ModalHelper && typeof window.ModalHelper.close === 'function') {
-      window.ModalHelper.close('modal-manage-snapshots');
-    } else {
-      const modal = document.getElementById('modal-manage-snapshots');
-      if (modal) modal.classList.remove('active');
-    }
+    if (document.getElementById('snapshot-manager-page')) window.close();
   },
 
   esc(value) {
@@ -60,10 +83,12 @@ window.SnapshotManagerModal = {
       const res = await window.API.getHistory();
       const list = res.history || [];
       this.snapshots = list;
+      this.selectedFileIds.clear();
 
       if (badgeCount) {
         badgeCount.textContent = `${list.length} snapshot(s)`;
       }
+      this.updateSelectionControls();
 
       if (list.length === 0) {
         tbody.innerHTML = `
@@ -83,7 +108,6 @@ window.SnapshotManagerModal = {
       tbody.innerHTML = list.map((item, idx) => {
         const inventoryId = item.inventoryId || 'Código no registrado';
         const fileId = item.fileId || 'ID no registrado';
-        const inventoryName = item.inventoryName || item.name || 'Nombre no registrado';
         const createdAt = item.createdAt || item.creationDate || '';
         const createdDate = createdAt && Number.isFinite(new Date(createdAt).getTime())
           ? new Intl.DateTimeFormat('es-BO', { timeZone: 'America/La_Paz', dateStyle: 'medium', timeStyle: 'short' }).format(new Date(createdAt))
@@ -91,15 +115,10 @@ window.SnapshotManagerModal = {
 
         return `
           <tr id="snap-row-${idx}">
+            <td style="text-align:center;"><input type="checkbox" data-snapshot-select="${idx}" aria-label="Seleccionar snapshot ${this.esc(inventoryId)}"></td>
             <td>
               <strong style="color: var(--text-main); font-family: monospace;">${this.esc(inventoryId)}</strong>
               <small style="color: var(--text-muted); font-family: monospace; font-size: 0.72rem; display: block; overflow-wrap:anywhere;">Drive ID: ${this.esc(fileId)}</small>
-            </td>
-            <td>
-              <strong style="color: var(--text-main); display:flex; align-items:center; gap:0.4rem; overflow-wrap:anywhere;">
-                <i class="fa-solid fa-boxes-stacked" style="color:var(--primary);"></i>${this.esc(inventoryName)}
-              </strong>
-              <small style="color:var(--text-muted); display:block; overflow-wrap:anywhere;">${this.esc(item.fileName || '')}</small>
             </td>
             <td><span class="badge badge-info">${this.esc(item.center || 'Centro no registrado')}</span></td>
             <td><span class="badge badge-neutral">${this.esc(window.InventoryTypeLabel?.label(item.type) ?? item.type ?? 'Tipo no registrado')}</span></td>
@@ -114,6 +133,7 @@ window.SnapshotManagerModal = {
           </tr>
         `;
       }).join('');
+      this.updateSelectionControls();
     } catch (err) {
       tbody.innerHTML = `
         <tr>
@@ -123,6 +143,72 @@ window.SnapshotManagerModal = {
           </td>
         </tr>
       `;
+    }
+  },
+
+  updateSelectionControls() {
+    const count = this.selectedFileIds.size;
+    const countLabel = document.getElementById('snapshot-selection-count');
+    const deleteButton = document.getElementById('btn-delete-selected-snapshots');
+    const selectAll = document.getElementById('select-all-snapshots');
+    const allIds = this.snapshots.map(item => String(item.fileId || item.inventoryId || '')).filter(Boolean);
+    const selectedVisible = allIds.filter(id => this.selectedFileIds.has(id)).length;
+    if (countLabel) countLabel.textContent = `${selectedVisible} seleccionado${selectedVisible === 1 ? '' : 's'}`;
+    if (deleteButton) deleteButton.disabled = selectedVisible === 0;
+    if (selectAll) {
+      selectAll.checked = allIds.length > 0 && selectedVisible === allIds.length;
+      selectAll.indeterminate = selectedVisible > 0 && selectedVisible < allIds.length;
+    }
+  },
+
+  renderSelectionState() {
+    document.querySelectorAll('[data-snapshot-select]').forEach(input => {
+      const item = this.snapshots[Number(input.dataset.snapshotSelect)];
+      const selected = this.selectedFileIds.has(String(item?.fileId || item?.inventoryId || ''));
+      input.checked = selected;
+      input.closest('tr')?.classList.toggle('snapshot-row-selected', selected);
+    });
+    this.updateSelectionControls();
+  },
+
+  async deleteSelectedSnapshots() {
+    if (!window.Auth || (!window.Auth.isAlonso() && !window.Auth.canDeleteSnapshots())) {
+      window.Toast?.danger('Acceso denegado: Requiere permisos autorizados para borrar snapshots.');
+      return;
+    }
+    const selected = this.snapshots.filter(item => this.selectedFileIds.has(String(item.fileId || item.inventoryId || '')));
+    if (!selected.length) return;
+    const targets = [...new Map(selected.map(item => [String(item.inventoryId || item.fileId), item])).values()];
+    const identifiers = selected.map(item => item.inventoryId || item.fileId).filter(Boolean).join('\n');
+    if (!confirm(`¿Eliminar definitivamente ${selected.length} snapshot(s) de ${targets.length} inventario(s)?\n\n${identifiers}\n\nSe quitarán del historial y de las métricas, y se depurarán sus datos de cálculo.`)) return;
+
+    const deleteButton = document.getElementById('btn-delete-selected-snapshots');
+    if (deleteButton) deleteButton.disabled = true;
+    let removed = 0;
+    const failures = [];
+    try {
+      for (const item of targets) {
+        try {
+          await window.API.deleteSnapshot(item.fileId, {
+            fileName: item.fileName,
+            inventoryId: item.inventoryId,
+            reason: 'Borrado desde la selección múltiple de snapshots'
+          });
+          removed++;
+        } catch (err) {
+          failures.push(`${item.inventoryId || item.fileId}: ${err.message || 'error'}`);
+        }
+      }
+      try { localStorage.removeItem('nibol_cached_history'); } catch (_) {}
+      await this.loadSnapshots();
+      if (removed && window.HistoryView?.loadHistory) window.HistoryView.loadHistory();
+      if (removed && window.DashboardView?.loadDashboard) window.DashboardView.loadDashboard(true);
+      if (failures.length) window.Toast?.warning(`Se completaron ${removed} eliminaciones. No se pudieron completar ${failures.length}: ${failures.join(' · ')}`);
+      else window.Toast?.success(`Se completaron ${removed} eliminaciones de snapshots seleccionados.`);
+    } catch (err) {
+      window.Toast?.danger(err.message || 'No se pudo completar la eliminación múltiple.');
+    } finally {
+      this.updateSelectionControls();
     }
   },
 
@@ -158,7 +244,7 @@ window.SnapshotManagerModal = {
 
       window.Toast.success(res.message || 'Snapshot eliminado y cálculos consolidados depurados exitosamente.');
 
-      // Refresh modal table
+      // Refresh snapshot table
       await this.loadSnapshots();
 
       // Refresh History View if available
