@@ -29,6 +29,9 @@ const getInventoryIdentifier = value => {
   }
   return '';
 };
+const EXCLUDED_REPORT_TERMINATIONS = new Set(['3']);
+const excludedFromReports = group => group.filter(record => !child(record))
+  .some(record => EXCLUDED_REPORT_TERMINATIONS.has(getInventoryIdentifier(record)));
 
 // Calendar month in Bolivia: an inventory created on the night of day 31 belongs to that month, not to the next UTC one.
 const monthFormat = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/La_Paz', year: 'numeric', month: '2-digit' });
@@ -212,7 +215,10 @@ class MetricsSourceService {
       }
     }
 
-    const primaryGroups = includeChildren ? groups : groups.filter(group => group.some(record => !child(record)));
+    // Termination 3 is omitted from all metric/report reads while its source
+    // records remain untouched in inventory storage and history.
+    const eligibleGroups = groups.filter(group => !excludedFromReports(group));
+    const primaryGroups = includeChildren ? eligibleGroups : eligibleGroups.filter(group => group.some(record => !child(record)));
     const inventories = new Array(primaryGroups.length);
     const isGroupFilter = String(inventoryId || '').startsWith('GRUPO:');
     const groupSuffix = isGroupFilter ? String(inventoryId).slice(6) : null;
