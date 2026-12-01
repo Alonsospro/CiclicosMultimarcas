@@ -32,7 +32,7 @@ const getInventoryIdentifier = value => {
 const EXCLUDED_REPORT_TERMINATIONS = new Set(['3']);
 const EXCLUDED_REPORT_INVENTORIES = new Set([
   'INV-CICLICO-1300-1',
-  'INV-MENSUAL-1300-1',
+  'INV-MENSUAL-1300-2',
   'INV-CICLICO-1300-2'
 ].map(norm));
 const inventoryIdentity = value => norm(value).replace(/_final_.*$/i, '').replace(/\.(xlsx|xls|csv)$/i, '');

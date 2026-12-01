@@ -24,7 +24,12 @@
   const bs = value => `Bs ${decimal(value)}`;
   // Truncated so a value below a threshold never prints as if it had reached it.
   const pct = value => value === null ? 'No disponible' : `${(Math.floor(value * 100) / 100).toLocaleString('es-BO', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`;
-  const ratio = (part, whole) => whole > 0 ? Math.min(100, Math.max(0, part / whole * 100)) : null;
+  const ratio = (part, whole) => {
+    if (part === null || part === undefined || part === '' || whole === null || whole === undefined || whole === '') return null;
+    const numerator = Number(part), denominator = Number(whole);
+    return Number.isFinite(numerator) && Number.isFinite(denominator) && denominator > 0
+      ? Math.min(100, Math.max(0, numerator / denominator * 100)) : null;
+  };
   const level = value => value === null || value === undefined ? NO_DATA
     : value >= 100 ? LEVELS.perfect : value >= 98 ? LEVELS.ok : value >= 95 ? LEVELS.min : LEVELS.no;
   const worst = values => values.some(value => value === null) ? NO_DATA
