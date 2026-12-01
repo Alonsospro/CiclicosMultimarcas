@@ -124,8 +124,8 @@
               </div>
 
               <!-- Borrar Snapshots (Exclusivo Superadmin Alonso) -->
-              <div class="dropdown-item-wrap role-superadmin-alonso-only">
-                <button type="button" class="dropdown-menu-item" id="btn-menu-manage-snapshots" onclick="window.SnapshotManagerModal && window.SnapshotManagerModal.open()" role="menuitem">
+              <div class="dropdown-item-wrap role-snapshot-admin-only">
+                <button type="button" class="dropdown-menu-item nav-item-btn" id="btn-menu-manage-snapshots" data-view="snapshots" role="menuitem">
                   <span class="dropdown-item-icon-box" style="color: #ef4444;"><i class="fa-solid fa-trash-can"></i></span>
                   <div class="dropdown-item-content">
                     <span class="dropdown-item-label" style="color: #ef4444; font-weight: 600;">Borrar Snapshots</span>
@@ -1532,6 +1532,44 @@
           <div id="progress-summary" class="progress-summary" aria-live="polite"></div>
           <div id="progress-groups" class="progress-groups" aria-live="polite">
             <div class="empty-state"><p>Cargando seguimiento...</p></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW: SNAPSHOT MANAGEMENT -->
+      <section id="view-snapshots" class="view-container">
+        <div class="card" style="padding:0; overflow:hidden;">
+          <div class="card-header" style="padding:1rem 1.25rem;">
+            <div>
+              <h2 class="card-title"><i class="fa-solid fa-box-archive" style="color:#ef4444"></i> Administración de Snapshots</h2>
+              <p class="stat-subtext">Consulta y elimina cortes históricos de inventario.</p>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="window.Router.navigate('inventories')"><i class="fa-solid fa-arrow-left"></i> Volver a inventarios</button>
+          </div>
+          <div style="display:flex; gap:.75rem; align-items:flex-start; padding:1rem; margin:0 1.25rem 1rem; border:1px solid rgba(239,68,68,.3); border-radius:var(--radius-md); background:rgba(239,68,68,.08);">
+            <i class="fa-solid fa-shield-halved" style="color:#ef4444; font-size:1.2rem; margin-top:.1rem"></i>
+            <div><strong>Eliminación permanente:</strong> los snapshots borrados se quitan del historial y de las métricas, y se depuran sus datos de cálculo.</div>
+          </div>
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:1rem; flex-wrap:wrap; padding:.85rem 1.25rem; border-bottom:1px solid var(--border-glass);">
+            <div style="display:flex; align-items:center; gap:.65rem; flex-wrap:wrap; font-weight:600;">
+              <span>Snapshots registrados</span>
+              <span id="badge-snapshots-count" class="badge badge-neutral">0 snapshot(s)</span>
+              <span id="snapshot-selection-count" aria-live="polite" style="font-size:.82rem; color:var(--text-muted);">0 seleccionados</span>
+            </div>
+            <div style="display:flex; align-items:center; gap:.5rem; flex-wrap:wrap;">
+              <button type="button" class="btn btn-warning btn-sm" id="btn-delete-selected-snapshots" disabled><i class="fa-solid fa-trash-can"></i> Eliminar seleccionados</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-purge-recalc-snapshots"><i class="fa-solid fa-rotate"></i> Depurar y recalcular</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-refresh-snapshots"><i class="fa-solid fa-arrows-rotate"></i> Actualizar</button>
+            </div>
+          </div>
+          <div class="table-responsive">
+            <table class="data-table" style="width:100%; min-width:850px; margin:0;">
+              <thead><tr>
+                <th style="width:48px; text-align:center;"><input type="checkbox" id="select-all-snapshots" aria-label="Seleccionar todos los snapshots"></th>
+                <th>ID / Código</th><th>Centro</th><th>Tipo</th><th>Fecha de creación</th><th style="text-align:right">Acción</th>
+              </tr></thead>
+              <tbody id="tbody-manage-snapshots"><tr><td colspan="6" style="text-align:center;padding:2rem">Preparando listado…</td></tr></tbody>
+            </table>
           </div>
         </div>
       </section>
@@ -3021,7 +3059,7 @@
 
   <script src="/js/components/managementReport.js?v=monthly-inventory-details-4"></script>
   <script src="/js/components/metricsReportModal.js?v=reports-1"></script>
-  <script src="/js/components/snapshotManagerModal.js?v=snapshot-window-multi-1"></script>
+  <script src="/js/components/snapshotManagerModal.js?v=snapshot-in-app-1"></script>
   <script src="/js/components/counterReliabilityPanel.js?v=1.0"></script>
   <script src="/js/views/dashboardView.js?v=center-trend-1"></script>
   <script src="/js/components/reportCenterDocument.js?v=metrics-model-1"></script>

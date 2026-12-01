@@ -38,20 +38,11 @@ window.SnapshotManagerModal = {
       window.Toast.danger('Acceso denegado: Esta función requiere permisos de administración de snapshots.');
       return;
     }
-
-    if (document.getElementById('snapshot-manager-page')) {
-      this.loadSnapshots();
-      return;
-    }
-
-    const snapshotWindow = window.open('/snapshots.html', 'nibolSnapshotManager',
-      'width=1280,height=860,resizable=yes,scrollbars=yes');
-    if (!snapshotWindow) window.Toast?.danger('El navegador bloqueó la ventana de snapshots. Permite ventanas emergentes para este sitio e inténtalo de nuevo.');
-    else snapshotWindow.focus();
+    window.Router.navigate('snapshots');
   },
 
   close() {
-    if (document.getElementById('snapshot-manager-page')) window.close();
+    window.Router.navigate('inventories');
   },
 
   esc(value) {

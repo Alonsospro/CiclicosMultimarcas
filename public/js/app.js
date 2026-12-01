@@ -48,6 +48,11 @@ window.Router = {
       return;
     }
 
+    if (viewName === 'snapshots' && !window.Auth.canDeleteSnapshots()) {
+      window.Toast.warning('Acceso exclusivo para usuarios autorizados a administrar snapshots');
+      return;
+    }
+
     if (viewName === 'assignments' && !window.Auth.hasRole(['ADMIN', 'ENCARGADO'])) {
       window.Toast.warning('Acceso para encargados y administradores');
       return;
@@ -106,7 +111,7 @@ window.Router = {
     // Update active indicator on user dropdown trigger when visiting user-menu views
     const userTrigger = document.getElementById('user-dropdown-trigger');
     if (userTrigger) {
-      if (['history', 'users'].includes(viewName)) {
+      if (['history', 'users', 'snapshots'].includes(viewName)) {
         userTrigger.classList.add('child-active');
       } else {
         userTrigger.classList.remove('child-active');
@@ -143,6 +148,9 @@ window.Router = {
         break;
       case 'users':
         window.UserManagementView.loadUsers();
+        break;
+      case 'snapshots':
+        window.SnapshotManagerModal.loadSnapshots();
         break;
     }
 

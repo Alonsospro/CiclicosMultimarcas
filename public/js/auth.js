@@ -141,6 +141,10 @@ window.Auth = {
       el.style.display = (isAlonso || this.canManageUsers()) ? '' : 'none';
     });
 
+    document.querySelectorAll('.role-snapshot-admin-only').forEach(el => {
+      el.style.display = this.canDeleteSnapshots() ? '' : 'none';
+    });
+
     const isAlonsoSuperadmin = this.isSuperadminAlonso();
     document.querySelectorAll('.role-alonso-only').forEach(el => {
       el.style.display = isAlonsoSuperadmin ? '' : 'none';
