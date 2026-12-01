@@ -105,6 +105,12 @@ function parseCurrencyOrNumber(val, fallback = 0) {
   return n;
 }
 
+function isCountPending(item) {
+  return [item.Estado_Conteo, item.Estado_Conteo_Fisico, item.Estado, item.estado, item.status]
+    .some(value => String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .toUpperCase().replace(/[_-]+/g, ' ').trim() === 'FALTA CONTEO');
+}
+
 // Cache for calculated metrics responses (TTL 30 seconds, keyed by query params)
 const metricsCalculationCache = new Map();
 const METRICS_CALCULATION_CACHE_TTL = 30000; // 30s TTL
@@ -161,7 +167,7 @@ class MetricsService {
     return metricsSources.load(filters);
   }
 
-  async getDashboardMetrics({ type = 'TODOS', center = 'TODOS', inventoryId = 'TODOS', period = 'TODO', month = null, startDate = null, endDate = null, forceRefresh = false }) {
+  async getDashboardMetrics({ type = 'TODOS', center = 'TODOS', inventoryId = 'TODOS', inventoryIds = [], period = 'TODO', month = null, startDate = null, endDate = null, forceRefresh = false }) {
     if (forceRefresh) {
       this.invalidateCache({sources:true});
     }
@@ -170,6 +176,8 @@ class MetricsService {
     const cleanType = (!type || type === 'undefined' || type === 'null') ? 'TODOS' : type;
     const cleanCenter = (!center || center === 'undefined' || center === 'null') ? 'TODOS' : center;
     const cleanInventoryId = (!inventoryId || inventoryId === 'undefined' || inventoryId === 'null') ? 'TODOS' : inventoryId;
+    const cleanInventoryIds = [...new Set((Array.isArray(inventoryIds) ? inventoryIds : [])
+      .map(id => String(id || '').trim()).filter(Boolean))].sort();
     const cleanPeriod = (!period || period === 'undefined' || period === 'null') ? 'TODO' : period;
 
     // Month periods follow the month the inventory was created in, whenever it was closed.
@@ -180,7 +188,7 @@ class MetricsService {
       : cleanPeriod === 'MES_ESPECIFICO' && /^\d{4}-\d{2}$/.test(String(month || '')) ? month : null;
 
     // Check calculation cache
-    const cacheKey = `${cleanType}_${cleanCenter}_${cleanInventoryId}_${cleanPeriod}_${creationMonth || ''}_${startDate || ''}_${endDate || ''}`;
+    const cacheKey = `${cleanType}_${cleanCenter}_${cleanInventoryId}_${JSON.stringify(cleanInventoryIds)}_${cleanPeriod}_${creationMonth || ''}_${startDate || ''}_${endDate || ''}`;
     const nowTs = Date.now();
     const cachedItem = metricsCalculationCache.get(cacheKey);
     if (!forceRefresh && cachedItem && (nowTs - cachedItem.timestamp < METRICS_CALCULATION_CACHE_TTL)) {
@@ -238,27 +246,34 @@ class MetricsService {
     });
     const isGroupFilter = String(cleanInventoryId || '').startsWith('GRUPO:');
     const groupSuffix = isGroupFilter ? String(cleanInventoryId).slice(6) : null;
-    const matching = cleanInventoryId === 'TODOS'
-      ? eligible
-      : (isGroupFilter
-          ? eligible.filter(inv => getInventoryIdentifier(inv) === groupSuffix)
-          : eligible.filter(inv => metricsSources.matchesId(inv, cleanInventoryId)));
+    const matching = cleanInventoryIds.length
+      ? eligible.filter(inv => cleanInventoryIds.some(id => metricsSources.matchesId(inv, id)))
+      : cleanInventoryId === 'TODOS'
+        ? eligible
+        : (isGroupFilter
+            ? eligible.filter(inv => getInventoryIdentifier(inv) === groupSuffix)
+            : eligible.filter(inv => metricsSources.matchesId(inv, cleanInventoryId)));
     // Consolidated figures must match the final files: an inventory still in
     // progress only appears when it is selected on its own.
     const isClosedInventory = inv => !!inv.isHistory || String(inv.status || '').toUpperCase() === 'REVISADO';
-    const explicitSelection = cleanInventoryId !== 'TODOS' && !isGroupFilter;
+    const explicitSelection = cleanInventoryIds.length > 0 || (cleanInventoryId !== 'TODOS' && !isGroupFilter);
     const selected = explicitSelection ? matching : matching.filter(isClosedInventory);
     const excludedInProgress = explicitSelection ? [] : matching.filter(inv => !isClosedInventory(inv))
       .map(inv => ({id:inv.id, name:inv.name, center:inv.center, status:inv.status, totalItems:inv.totalItems ?? (inv.items || []).length}));
     const sourceDiagnostics = selected.map(inv => ({id:inv.id, name:inv.name, center:inv.center,
       spreadsheetUrl:inv.spreadsheetUrl || inv.driveUrl, ...inv.sourceValidation}));
-    if (cleanInventoryId !== 'TODOS' && !selected.length) sourceDiagnostics.push({id:cleanInventoryId,
+    if (cleanInventoryIds.length) {
+      const matchedIds = new Set(selected.flatMap(inv => [inv.id, inv.inventoryId, inv.fileId].filter(Boolean).map(String)));
+      cleanInventoryIds.filter(id => !matchedIds.has(id)).forEach(id => sourceDiagnostics.push({id,
+        center:cleanCenter, status:'unavailable', issues:['El inventario no está disponible para los filtros mensuales seleccionados.']}));
+    } else if (cleanInventoryId !== 'TODOS' && !selected.length) sourceDiagnostics.push({id:cleanInventoryId,
       center:cleanCenter, status:'unavailable', issues:[isGroupFilter ? `No se encontraron inventarios para el Grupo ${groupSuffix}.` : 'El inventario no está disponible para los filtros seleccionados.']});
     const discoveryIssues = inventories.discoveryIssues || [];
     if (cleanInventoryId === 'TODOS') sourceDiagnostics.push(...discoveryIssues);
     const filtered = selected.filter(inv => !inv.sourceValidation || inv.sourceValidation.status === 'valid');
     const metricsValid = filtered.length > 0;
     const metricsComplete = metricsValid && selected.length === filtered.length &&
+      sourceDiagnostics.every(row => !row.status || ['valid', 'not_requested'].includes(row.status)) &&
       (cleanInventoryId !== 'TODOS' || discoveryIssues.length === 0);
     const option = inv => ({id:inv.id, inventoryId:inv.inventoryId, name:inv.name, inventoryName:inv.inventoryName || null, type:inv.type,
       center:inv.center, status:inv.status, createdAt:inv.closedAt || inv.createdAt,
@@ -286,6 +301,12 @@ class MetricsService {
       let exactValueFinal = 0;
       let sobrantesCost = 0;
       let faltantesCost = 0;
+      let eriPieceSystemUnits = 0;
+      let eriPieceAbsDiffInitial = 0;
+      let eriPieceAbsDiffFinal = 0;
+      let eriPieceRows = 0;
+      let eriPieceExactInitial = 0;
+      let eriPieceExactFinal = 0;
 
       (groupInvs || []).forEach(inv => {
         (inv.items || []).forEach(item => {
@@ -324,9 +345,18 @@ class MetricsService {
           } catch (_) {}
           const finalPhysical = finQty !== null && finQty !== undefined ? finQty : total1er;
           const finalDiff = finalPhysical - fileSysStock;
+          const pendingCount = isCountPending(it);
           const finalCost = Math.abs(finalDiff * unitCost);
 
           const initDiff = total1er - sysStock;
+          if (isAudited && !pendingCount) {
+            eriPieceSystemUnits += sysStock;
+            eriPieceAbsDiffInitial += Math.abs(initDiff);
+            eriPieceAbsDiffFinal += Math.abs(finalDiff);
+            eriPieceRows++;
+            if (initDiff === 0) eriPieceExactInitial++;
+            if (finalDiff === 0) eriPieceExactFinal++;
+          }
           const initCost = Math.abs(initDiff * unitCost);
           initialDiffCost += initCost;
           finalDiffCost += finalCost;
@@ -349,12 +379,12 @@ class MetricsService {
         });
       });
 
-      const eriItemFinal = totalSysUnits > 0
-        ? parseFloat(((itemsCuadradosFinalUnits / totalSysUnits) * 100).toFixed(1))
-        : (totalSkus > 0 ? parseFloat(((totalSkusExactFinal / totalSkus) * 100).toFixed(1)) : 100.0);
-      const eriItemInicial = totalSysUnits > 0
-        ? parseFloat(((itemsCuadrados1erUnits / totalSysUnits) * 100).toFixed(1))
-        : (totalSkus > 0 ? parseFloat(((totalSkusExact1er / totalSkus) * 100).toFixed(1)) : 100.0);
+      const eriItemFinal = eriPieceSystemUnits > 0
+        ? parseFloat((Math.max(0, 1 - eriPieceAbsDiffFinal / eriPieceSystemUnits) * 100).toFixed(1))
+        : (eriPieceRows > 0 ? parseFloat(((eriPieceExactFinal / eriPieceRows) * 100).toFixed(1)) : 100.0);
+      const eriItemInicial = eriPieceSystemUnits > 0
+        ? parseFloat((Math.max(0, 1 - eriPieceAbsDiffInitial / eriPieceSystemUnits) * 100).toFixed(1))
+        : (eriPieceRows > 0 ? parseFloat(((eriPieceExactInitial / eriPieceRows) * 100).toFixed(1)) : 100.0);
       const eriMonetarioFinal = totalSysValue > 0
         ? parseFloat((Math.max(0, Math.min(100, (exactValueFinal / totalSysValue) * 100))).toFixed(1))
         : 100.0;
@@ -423,9 +453,20 @@ class MetricsService {
       ? allDates.map(d => new Date(d)).filter(d => !isNaN(d.getTime())).sort((a,b) => a - b)[0]?.toISOString() || '2026-10-12T00:00:00.000Z'
       : '2026-10-12T00:00:00.000Z';
 
-    const selectedInventory = cleanInventoryId !== 'TODOS' && selected.length === 1
+    const selectedInventory = (cleanInventoryId !== 'TODOS' || cleanInventoryIds.length > 0) && selected.length === 1
       ? option(selected[0])
-      : (isGroupFilter && selected.length > 0
+      : (cleanInventoryIds.length > 1 && selected.length > 0
+          ? {
+              id: `SELECCION:${cleanInventoryIds.length}`,
+              name: `Selección mensual (${selected.length} inventarios)`,
+              center: cleanCenter !== 'TODOS' ? cleanCenter : 'Todos los centros',
+              type: cleanType !== 'TODOS' ? cleanType : 'Cíclico',
+              totalItems: selected.reduce((sum, inv) => sum + (inv.totalItems ?? (inv.items || []).length ?? 0), 0),
+              isGroup: true,
+              inventoryCount: selected.length,
+              inventories: selected.map(option)
+            }
+          : (isGroupFilter && selected.length > 0
           ? {
               id: cleanInventoryId,
               name: `Consolidado Semana ${Number(groupSuffix) || groupSuffix}`,
@@ -437,7 +478,7 @@ class MetricsService {
               inventoryCount: selected.length,
               inventories: selected.map(option)
             }
-          : null);
+          : null));
 
     // Retrieve audit logs for tracking worker edit counts on items
     const auditLogs = auditService.getAuditLogs({
@@ -508,6 +549,12 @@ class MetricsService {
     // Impacto Financiero
     let totalAuditedSystemValue = 0;
     let totalAuditedSystemUnits = 0;
+    let eriPieceSystemUnits = 0;
+    let eriPieceAbsDiffInitial = 0;
+    let eriPieceAbsDiffFinal = 0;
+    let eriPieceAuditedRows = 0;
+    let eriPieceExactInitialRows = 0;
+    let eriPieceExactFinalRows = 0;
     let totalFinalPhysicalUnits = 0;
     let totalAbsoluteDiffCost = 0;
     let totalInitialDiffCost = 0;
@@ -887,6 +934,16 @@ class MetricsService {
         });
 
         if (!isAudited) return;
+
+        const pendingCount = isCountPending(item);
+        if (!pendingCount) {
+          eriPieceSystemUnits += stockSistema;
+          eriPieceAbsDiffInitial += Math.abs(diff1);
+          eriPieceAbsDiffFinal += Math.abs(diffFinal);
+          eriPieceAuditedRows++;
+          if (isExact1) eriPieceExactInitialRows++;
+          if (isExactFinal) eriPieceExactFinalRows++;
+        }
 
         totalItemsAudited++;
         totalAuditedSystemUnits += stockSistema;
@@ -1298,12 +1355,12 @@ class MetricsService {
     // 1. ERI de Cantidad de Ítems (Principal)
     // Se calcula sobre la cantidad total de existencias/unidades físicas auditadas que debían haberse contado (totalAuditedSystemUnits, ej: 299 ítems)
     // considerando que 1 SKU puede contener más de 1 ítem/existencia física.
-    const eriItemInicial = totalAuditedSystemUnits > 0
-      ? parseFloat(((itemsCuadrados1erUnits / totalAuditedSystemUnits) * 100).toFixed(2))
-      : (totalItemsAudited > 0 ? parseFloat(((itemsCuadrados1erCount / totalItemsAudited) * 100).toFixed(2)) : 0.0);
-    const eriItemFinal = totalAuditedSystemUnits > 0
-      ? parseFloat(((itemsCuadradosFinalUnits / totalAuditedSystemUnits) * 100).toFixed(2))
-      : (totalItemsAudited > 0 ? parseFloat(((itemsCuadradosFinalCount / totalItemsAudited) * 100).toFixed(2)) : 0.0);
+    const eriItemInicial = eriPieceSystemUnits > 0
+      ? parseFloat((Math.max(0, 1 - eriPieceAbsDiffInitial / eriPieceSystemUnits) * 100).toFixed(2))
+      : (eriPieceAuditedRows > 0 ? parseFloat(((eriPieceExactInitialRows / eriPieceAuditedRows) * 100).toFixed(2)) : 0.0);
+    const eriItemFinal = eriPieceSystemUnits > 0
+      ? parseFloat((Math.max(0, 1 - eriPieceAbsDiffFinal / eriPieceSystemUnits) * 100).toFixed(2))
+      : (eriPieceAuditedRows > 0 ? parseFloat(((eriPieceExactFinalRows / eriPieceAuditedRows) * 100).toFixed(2)) : 0.0);
 
     // 2. ERI de SKU
     const eriSkuInicial = totalSkusAudited > 0
@@ -1480,6 +1537,7 @@ class MetricsService {
       let exactUnits = 0;
       let linesCount = 0;
       let exactLines = 0;
+      let absDifferenceUnits = 0;
       let totalValue = 0;
       let exactValue = 0;
       // Same rule as the selected inventory: weekly codes count per warehouse and every row must match;
@@ -1497,7 +1555,6 @@ class MetricsService {
         const code = codeOf(it, weekly);
         const rawPhysical = it.Stock_Fisico !== undefined ? it.Stock_Fisico : it.stock_fisico;
         if (rawPhysical === null || rawPhysical === undefined || rawPhysical === '') { code.allExact = false; return; }
-        linesCount++;
         code.audited = true;
         const fileSystem = parseCurrencyOrNumber(it.Stock_Sistema !== undefined ? it.Stock_Sistema : (it.stock_sistema || 0), 0);
         const original = weekly || !contract.has(it.Stock_Sistema_Original) ? null : parseCurrencyOrNumber(it.Stock_Sistema_Original, null);
@@ -1510,9 +1567,13 @@ class MetricsService {
         const decision = String(contract.has(it.Estado_Justificacion_2) ? it.Estado_Justificacion_2 : (it.Estado || '')).toUpperCase().replace(/_/g, ' ').trim();
         const justified = !weekly && (String(it.corroboracion || '').toUpperCase() === 'CUADRA' || decision === 'CUADRA' || decision === 'JUSTIFICADO');
         const difference = justified ? 0 : counted - fileSystem;
-        totalUnits += system;
-        exactUnits += Math.max(0, system - Math.abs(difference));
-        if (difference === 0) exactLines++;
+        if (!isCountPending(it)) {
+          totalUnits += system;
+          absDifferenceUnits += Math.abs(difference);
+          linesCount++;
+          if (difference === 0) exactLines++;
+        }
+        exactUnits = Math.max(0, totalUnits - absDifferenceUnits);
         const unitCost = parseCurrencyOrNumber(it.Costo_Unitario !== undefined ? it.Costo_Unitario : it.costo_unitario, 0);
         totalValue += system * unitCost;
         exactValue += Math.max(0, system - Math.abs(difference)) * unitCost;
@@ -1528,8 +1589,8 @@ class MetricsService {
       const isSelectedInventory = selectedInventory && (normKey === String(selectedInventory.id).toLowerCase().trim() || normKey === String(selectedInventory.fileId || '').toLowerCase().trim());
       if (isSelectedInventory) {
         eriVal = eriItemFinal;
-        totalUnits = totalAuditedSystemUnits;
-        exactUnits = itemsCuadradosFinalUnits;
+        totalUnits = eriPieceSystemUnits;
+        exactUnits = Math.max(0, eriPieceSystemUnits - eriPieceAbsDiffFinal);
       }
 
       if (eriVal !== null) {
@@ -1705,16 +1766,16 @@ class MetricsService {
         eriItems: {
           inicial: eriItemInicial,
           final: eriItemFinal,
-          exactInicial: itemsCuadrados1erUnits,
-          exactFinal: itemsCuadradosFinalUnits,
-          total: totalAuditedSystemUnits,
-          totalExpected: totalAuditedSystemUnits,
-          unitsTotal: totalAuditedSystemUnits,
-          unitsExactInicial: itemsCuadrados1erUnits,
-          unitsExactFinal: itemsCuadradosFinalUnits,
-          linesExactInicial: itemsCuadrados1erCount,
-          linesExactFinal: itemsCuadradosFinalCount,
-          linesTotal: totalItemsAudited
+          exactInicial: Math.max(0, eriPieceSystemUnits - eriPieceAbsDiffInitial),
+          exactFinal: Math.max(0, eriPieceSystemUnits - eriPieceAbsDiffFinal),
+          total: eriPieceSystemUnits,
+          totalExpected: eriPieceSystemUnits,
+          unitsTotal: eriPieceSystemUnits,
+          unitsExactInicial: Math.max(0, eriPieceSystemUnits - eriPieceAbsDiffInitial),
+          unitsExactFinal: Math.max(0, eriPieceSystemUnits - eriPieceAbsDiffFinal),
+          linesExactInicial: eriPieceExactInitialRows,
+          linesExactFinal: eriPieceExactFinalRows,
+          linesTotal: eriPieceAuditedRows
         },
         eriItemInicial,
         eriItemFinal,
@@ -1749,13 +1810,11 @@ class MetricsService {
         globalAccuracyPercent: eriItemFinal,
 
         // Métricas Pareadas: Primer Conteo (Columna O: Diferencia)
-        itemsCuadrados1er: itemsCuadrados1erCount,
-        itemsCuadrados1erConteo: itemsCuadrados1erCount,
-        itemsCuadrados1erUnits,
+        itemsCuadrados1er: eriPieceExactInitialRows,
+        itemsCuadrados1erConteo: eriPieceExactInitialRows,
+        itemsCuadrados1erUnits: Math.max(0, eriPieceSystemUnits - eriPieceAbsDiffInitial),
         itemsCuadrados1erValue: Math.round(itemsCuadrados1erValue * 100) / 100,
-        itemsCuadrados1erPercent: totalAuditedSystemUnits > 0
-          ? parseFloat(((itemsCuadrados1erUnits / totalAuditedSystemUnits) * 100).toFixed(1))
-          : (totalItemsAudited > 0 ? parseFloat(((itemsCuadrados1erCount / totalItemsAudited) * 100).toFixed(1)) : 0.0),
+        itemsCuadrados1erPercent: eriItemInicial,
         discrepancias1er: discrepancias1erCount,
         discrepancias1erConteo: discrepancias1erCount,
         discrepancias1erPercent: totalAuditedSystemUnits > 0
@@ -1776,12 +1835,10 @@ class MetricsService {
         impactoFinanciero1erAbsoluto: Math.round(totalInitialDiffCost * 100) / 100,
 
         // Métricas Pareadas: Estado Final (Última diferencia entre AM, AB y O)
-        itemsCuadradosFinal: itemsCuadradosFinalCount,
-        itemsCuadradosFinalUnits,
+        itemsCuadradosFinal: eriPieceExactFinalRows,
+        itemsCuadradosFinalUnits: Math.max(0, eriPieceSystemUnits - eriPieceAbsDiffFinal),
         itemsCuadradosFinalValue: Math.round(itemsCuadradosFinalValue * 100) / 100,
-        itemsCuadradosFinalPercent: totalAuditedSystemUnits > 0
-          ? parseFloat(((itemsCuadradosFinalUnits / totalAuditedSystemUnits) * 100).toFixed(1))
-          : (totalItemsAudited > 0 ? parseFloat(((itemsCuadradosFinalCount / totalItemsAudited) * 100).toFixed(1)) : 0.0),
+        itemsCuadradosFinalPercent: eriItemFinal,
         subsanadosCount,
         discrepanciasFinal: discrepanciasFinalCount,
         discrepanciasFinalPercent: totalItemsAudited > 0 ? parseFloat(((discrepanciasFinalCount / totalItemsAudited) * 100).toFixed(1)) : 0.0,
@@ -1938,10 +1995,10 @@ class MetricsService {
 
   // Monthly report: only the inventories selected for one creation month, with the same rules as the
   // dashboard's "Creados en un mes" filter so both always show the same figures.
-  async getMonthlyReport({ type = 'TODOS', center = 'TODOS', inventoryId = 'TODOS', month } = {}) {
+  async getMonthlyReport({ type = 'TODOS', center = 'TODOS', inventoryId = 'TODOS', inventoryIds = [], month } = {}) {
     if (!/^\d{4}-\d{2}$/.test(String(month || ''))) throw new Error('Mes inválido: use el formato AAAA-MM.');
-    const current = await this.getDashboardMetrics({ type, center, inventoryId, period: 'MES_ESPECIFICO', month });
-    return { month, type, center, inventoryId, current };
+    const current = await this.getDashboardMetrics({ type, center, inventoryId, inventoryIds, period: 'MES_ESPECIFICO', month });
+    return { month, type, center, inventoryId, inventoryIds, current };
   }
 
   invalidateCache(options) {

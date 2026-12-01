@@ -2969,6 +2969,31 @@
     </div>
   </div>
 
+  <!-- Modal: selección múltiple de inventarios para el informe mensual -->
+  <div class="modal-overlay" id="modal-monthly-inventory-select">
+    <div class="modal-container" style="max-width: 720px; width: 94%; max-height: 88vh; display: flex; flex-direction: column;">
+      <div class="modal-header">
+        <h3 class="modal-title"><i class="fa-solid fa-calendar-check" style="color: var(--primary);"></i> Inventarios del informe mensual</h3>
+        <button type="button" class="btn-close" data-close-modal="modal-monthly-inventory-select" aria-label="Cerrar">&times;</button>
+      </div>
+      <div class="modal-body" style="padding: 1rem 1.25rem; overflow: auto;">
+        <p id="monthly-inventory-select-description" style="font-size: 0.85rem; color: var(--text-muted); margin: 0 0 0.8rem;">Selecciona los inventarios que quieres incluir.</p>
+        <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; margin-bottom: 0.6rem;">
+          <span id="monthly-inventory-select-count" aria-live="polite" style="font-size: 0.82rem; font-weight: 700;">0 seleccionados</span>
+          <div style="display: flex; gap: 0.4rem;">
+            <button type="button" class="btn btn-secondary btn-xs" id="monthly-inventory-select-all">Seleccionar todos</button>
+            <button type="button" class="btn btn-secondary btn-xs" id="monthly-inventory-select-none">Limpiar</button>
+          </div>
+        </div>
+        <div id="monthly-inventory-select-list" role="group" aria-label="Inventarios disponibles" style="max-height: 48vh; overflow-y: auto; border: 1px solid var(--border-glass); border-radius: var(--radius-sm); padding: 0.35rem 0.65rem;"></div>
+      </div>
+      <div class="modal-footer" style="display: flex; justify-content: flex-end; gap: 0.5rem; padding: 0.85rem 1.25rem;">
+        <button type="button" class="btn btn-secondary btn-sm" data-close-modal="modal-monthly-inventory-select">Cancelar</button>
+        <button type="button" class="btn btn-primary btn-sm" id="btn-confirm-monthly-inventory-select"><i class="fa-solid fa-file-pdf"></i> Generar informe</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Modal: Administración y Borrado de Snapshots (Exclusivo Alonso) -->
   <div class="modal-overlay" id="modal-manage-snapshots">
     <div class="modal-container" style="max-width: 860px; width: 95%; max-height: 90vh; display: flex; flex-direction: column;">

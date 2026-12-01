@@ -3,6 +3,7 @@ window.ReportsView = {
   kind: 'SEMANAL',
   catalog: null,
   report: null,
+  monthlySelection: null,
   busy: false,
   initialized: false,
   STATUS: {
@@ -29,6 +30,26 @@ window.ReportsView = {
     document.getElementById('rc-table-body')?.addEventListener('click', event => {
       const button = event.target.closest('[data-generate]');
       if (button) this.generate(button.dataset.generate);
+    });
+    const monthlyList = document.getElementById('monthly-inventory-select-list');
+    monthlyList?.addEventListener('change', () => this.updateMonthlySelectionCount());
+    document.getElementById('monthly-inventory-select-all')?.addEventListener('click', () => {
+      monthlyList?.querySelectorAll('input[type="checkbox"]').forEach(input => { input.checked = true; });
+      this.updateMonthlySelectionCount();
+    });
+    document.getElementById('monthly-inventory-select-none')?.addEventListener('click', () => {
+      monthlyList?.querySelectorAll('input[type="checkbox"]').forEach(input => { input.checked = false; });
+      this.updateMonthlySelectionCount();
+    });
+    document.getElementById('btn-confirm-monthly-inventory-select')?.addEventListener('click', () => {
+      const ids = [...(monthlyList?.querySelectorAll('input[type="checkbox"]:checked') || [])].map(input => input.value);
+      if (!ids.length) {
+        window.Toast?.warning('Selecciona al menos un inventario para el informe mensual.');
+        return;
+      }
+      const ref = this.monthlySelection?.ref;
+      window.ModalHelper?.close('modal-monthly-inventory-select');
+      if (ref) this.generate(ref, ids);
     });
     const excel = document.getElementById('btn-report-download-xlsx');
     if (excel) excel.onclick = () => this.downloadExcel();
@@ -120,7 +141,7 @@ window.ReportsView = {
       const fmt = window.ReportCenterDocument.fmt;
       const kinds = { INDIVIDUAL: 'Individual', SEMANAL: 'Semanal', MENSUAL: 'Mensual', ANUAL: 'Anual' };
       body.innerHTML = (log || []).slice(0, 30).map(entry => `<tr>
-        <td>${this.date(entry.generatedAt)}</td><td>${kinds[entry.kind] || entry.kind}</td><td>${this.esc(entry.label)}</td>
+        <td>${this.date(entry.generatedAt)}</td><td>${kinds[entry.kind] || entry.kind}</td><td>${this.esc(entry.label)}${entry.kind === 'MENSUAL' && entry.inventoryIds?.length ? `<small>${entry.inventoryIds.length} inventarios seleccionados</small>` : ''}</td>
         <td>${this.esc(entry.center === 'TODOS' ? 'Todos' : entry.center)} · ${this.esc(window.ReportCenterDocument.TYPE_LABELS[entry.type] || entry.type)}</td>
         <td class="num">${fmt(entry.kpis?.eriUnits, 'pct')}</td><td class="num">${fmt(entry.kpis?.shortageCost, 'bs')}<small>${fmt(entry.kpis?.surplusCost, 'bs')}</small></td><td>${this.esc(entry.generatedBy)}</td>
       </tr>`).join('') || '<tr><td colspan="7" class="rc-empty">Todavía no se generó ningún informe.</td></tr>';
@@ -129,17 +150,67 @@ window.ReportsView = {
     }
   },
 
-  async generate(ref) {
+  async openMonthlySelection(ref) {
+    if (this.busy) return;
+    this.busy = true;
+    const endWait = window.DeerLoader?.show('Cargando inventarios del mes...');
+    try {
+      const { type, center } = this.filters();
+      const data = await window.API.getMonthlyReport({ month: ref, type, center, inventoryId: 'TODOS' });
+      const options = [...new Map((data.current?.availableInventories || [])
+        .filter(inv => !String(inv.id || inv.inventoryId || '').startsWith('REC-'))
+        .map(inv => [String(inv.id || inv.inventoryId || ''), inv])
+        .filter(([id]) => !!id)).values()];
+      if (!options.length) {
+        window.Toast?.warning('No hay inventarios disponibles para ese mes y esos filtros.');
+        return;
+      }
+      this.monthlySelection = { ref, options };
+      const list = document.getElementById('monthly-inventory-select-list');
+      if (!list) return;
+      const description = document.getElementById('monthly-inventory-select-description');
+      if (description) description.textContent = `Mes ${ref} · ${type === 'TODOS' ? 'Todos los tipos' : (window.InventoryTypeLabel?.title?.(type) || type)} · ${center === 'TODOS' ? 'Todos los centros' : center}. Marca los inventarios que formarán parte del informe.`;
+      list.innerHTML = options.map((inv, index) => {
+        const id = String(inv.id || inv.inventoryId || '');
+        const title = inv.name || inv.inventoryName || id;
+        const status = ['REVISADO', 'FINALIZADO', 'COMPLETO', 'CERRADO', 'ARCHIVADO'].includes(String(inv.status || '').toUpperCase()) || inv.isHistory ? 'Cerrado' : 'En curso';
+        const details = [inv.center, window.InventoryTypeLabel?.title?.(inv.type) || inv.type, status].filter(Boolean).join(' · ');
+        const sourceWarning = !['valid', 'not_requested'].includes(inv.sourceValidation?.status) ? ' · revisar fuente' : '';
+        return `<label style="display:flex; align-items:flex-start; gap:0.65rem; padding:0.65rem 0.25rem; border-bottom:1px solid var(--border-glass); cursor:pointer;">
+          <input type="checkbox" value="${this.esc(id)}" checked style="margin-top:0.2rem;">
+          <span style="min-width:0;"><strong style="display:block; overflow-wrap:anywhere;">${this.esc(title)}</strong><small style="display:block; color:var(--text-muted);">${this.esc(details)}${this.esc(sourceWarning)}</small></span>
+        </label>`;
+      }).join('');
+      this.updateMonthlySelectionCount();
+      window.ModalHelper?.open('modal-monthly-inventory-select');
+    } catch (err) {
+      console.error('[ReportsView] Inventarios mensuales:', err);
+      window.Toast?.danger(err.message || 'No se pudieron cargar los inventarios del mes.');
+    } finally {
+      endWait?.();
+      this.busy = false;
+    }
+  },
+
+  updateMonthlySelectionCount() {
+    const list = document.getElementById('monthly-inventory-select-list');
+    const count = list?.querySelectorAll('input[type="checkbox"]:checked').length || 0;
+    const label = document.getElementById('monthly-inventory-select-count');
+    if (label) label.textContent = `${count} inventario${count === 1 ? '' : 's'} seleccionado${count === 1 ? '' : 's'}`;
+  },
+
+  async generate(ref, inventoryIds = null) {
+    if (this.kind === 'MENSUAL' && !Array.isArray(inventoryIds)) return this.openMonthlySelection(ref);
     if (this.busy) return;
     this.busy = true;
     const kind = this.kind;
     const endWait = window.DeerLoader?.show(kind === 'ANUAL' ? 'Preparando el informe anual, mes por mes...' : 'Preparando el informe...');
     try {
-      const { report } = await window.API.buildReport({ kind, ref, ...this.filters() });
+      const { report } = await window.API.buildReport({ kind, ref, ...this.filters(), ...(kind === 'MENSUAL' ? { inventoryIds: JSON.stringify(inventoryIds) } : {}) });
       if (!report.kpis.sourcesComplete) window.Toast?.warning('Hay archivos sin validar: quedaron fuera del cálculo.');
       this.report = report;
       this.open(report);
-      await window.API.logReport({ kind: report.kind, ref: report.ref, label: report.label, type: report.type, center: report.center, kpis: report.kpis })
+      await window.API.logReport({ kind: report.kind, ref: report.ref, label: report.label, type: report.type, center: report.center, inventoryIds: report.inventoryIds, kpis: report.kpis })
         .catch(err => console.warn('[ReportsView] Registro:', err));
       window.Toast?.success('Informe generado');
       this.load();
@@ -164,7 +235,7 @@ window.ReportsView = {
     const title = document.getElementById('report-modal-title');
     const subtitle = document.getElementById('report-modal-subtitle');
     if (title) title.textContent = `${window.ReportCenterDocument.KIND_LABELS[report.kind]} · ${report.label}`;
-    if (subtitle) subtitle.textContent = `${report.centerName} · ${window.ReportCenterDocument.TYPE_LABELS[report.type] || report.type}`;
+    if (subtitle) subtitle.textContent = `${report.centerName} · ${window.ReportCenterDocument.TYPE_LABELS[report.type] || report.type}${report.kind === 'MENSUAL' && report.inventoryIds?.length ? ` · ${report.inventoryIds.length} inventarios seleccionados` : ''}`;
     const container = document.getElementById('report-printable-area');
     if (!container) return;
     container.innerHTML = window.ReportCenterDocument.render(report);

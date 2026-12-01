@@ -200,13 +200,16 @@ function create({ metrics, storage, config }) {
     return metricsFor({ ...filters, period: 'PERSONALIZADO', startDate: `${ref}-01-01`, endDate: `${ref}-12-31` });
   }
 
-  async function build({ kind, ref, type = 'TODOS', center = 'TODOS', user } = {}) {
+  async function build({ kind, ref, type = 'TODOS', center = 'TODOS', inventoryIds = [], user } = {}) {
     if (!KINDS.includes(kind)) throw Object.assign(new Error('Tipo de informe inválido.'), { status: 400 });
     if (!ref) throw Object.assign(new Error('Indique el periodo del informe.'), { status: 400 });
     if (kind === 'MENSUAL' && !/^\d{4}-\d{2}$/.test(ref)) throw Object.assign(new Error('Mes inválido: use AAAA-MM.'), { status: 400 });
     if (kind === 'ANUAL' && !/^\d{4}$/.test(ref)) throw Object.assign(new Error('Año inválido: use AAAA.'), { status: 400 });
     if (kind === 'SEMANAL' && !/^\d+$/.test(ref)) throw Object.assign(new Error('Semana inválida.'), { status: 400 });
-    const filters = { type, center };
+    const cleanInventoryIds = kind === 'MENSUAL' && Array.isArray(inventoryIds)
+      ? [...new Set(inventoryIds.map(id => String(id || '').trim()).filter(Boolean))]
+      : [];
+    const filters = { type, center, ...(cleanInventoryIds.length ? { inventoryIds: cleanInventoryIds } : {}) };
     const current = await periodMetrics(kind, ref, filters);
     if (!num(current.summary?.totalInventories)) throw Object.assign(new Error('No hay inventarios cerrados y validados para este periodo.'), { status: 404 });
     const list = current.discrepanciesList || [];
@@ -227,6 +230,10 @@ function create({ metrics, storage, config }) {
       durations: durations(current),
       sourceIssues: (current.sourceDiagnostics || []).filter(row => row.status && row.status !== 'valid').length,
       selectedInventory: current.selectedInventory || null,
+      inventoryIds: cleanInventoryIds,
+      selectedInventories: kind === 'MENSUAL'
+        ? (current.availableInventories || []).filter(inv => cleanInventoryIds.includes(String(inv.id || inv.inventoryId || '')))
+        : [],
       metrics: current
     };
   }
@@ -236,6 +243,7 @@ function create({ metrics, storage, config }) {
     const clean = {
       kind: entry.kind, ref: String(entry.ref), label: String(entry.label || entry.ref).slice(0, 120),
       type: entry.type || 'TODOS', center: entry.center || 'TODOS',
+      inventoryIds: Array.isArray(entry.inventoryIds) ? [...new Set(entry.inventoryIds.map(id => String(id || '').trim()).filter(Boolean))] : [],
       kpis: entry.kpis && typeof entry.kpis === 'object' ? entry.kpis : {},
       generatedAt: new Date().toISOString(),
       generatedBy: user?.displayName || user?.name || user?.username || ''

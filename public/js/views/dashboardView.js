@@ -837,9 +837,9 @@ window.DashboardView = {
     // =========================================================================
     const eriItemInicial = Number(summary.eriItemInicial !== undefined ? summary.eriItemInicial : (summary.itemsCuadrados1erPercent !== undefined ? summary.itemsCuadrados1erPercent : 0));
     const eriItemFinal = Number(summary.eriItemFinal !== undefined ? summary.eriItemFinal : (summary.itemsCuadradosFinalPercent !== undefined ? summary.itemsCuadradosFinalPercent : (summary.eriPercent || 0)));
-    const totalAuditedUnits = summary.totalAuditedSystemUnits || summary.totalItemsAuditedUnits || summary.eriItems?.unitsTotal || totalAudited;
-    const unitsExact1er = summary.itemsCuadrados1erUnits !== undefined ? summary.itemsCuadrados1erUnits : (summary.eriItems?.unitsExactInicial || 0);
-    const unitsExactFinal = summary.itemsCuadradosFinalUnits !== undefined ? summary.itemsCuadradosFinalUnits : (summary.eriItems?.unitsExactFinal || 0);
+    const totalAuditedUnits = summary.eriItems?.unitsTotal ?? summary.totalAuditedSystemUnits ?? summary.totalItemsAuditedUnits ?? totalAudited;
+    const unitsExact1er = summary.eriItems?.unitsExactInicial ?? summary.itemsCuadrados1erUnits ?? 0;
+    const unitsExactFinal = summary.eriItems?.unitsExactFinal ?? summary.itemsCuadradosFinalUnits ?? 0;
     const exactItems1er = summary.itemsCuadrados1erConteo !== undefined ? summary.itemsCuadrados1erConteo : 0;
     const exactItemsFinal = summary.itemsCuadradosFinal !== undefined ? summary.itemsCuadradosFinal : 0;
 
@@ -1914,8 +1914,8 @@ window.DashboardView = {
       const eriMoney1 = known(summary.eriMonetarioInicial, summary.eriMonetario?.inicial);
       const eriMoneyF = known(summary.eriMonetarioFinal, summary.eriMonetario?.final);
 
-      const totalAuditedUnits = known(summary.totalAuditedSystemUnits, summary.eriItems?.unitsTotal);
-      const exactUnitsFinal = known(summary.itemsCuadradosFinalUnits, summary.eriItems?.unitsExactFinal);
+      const totalAuditedUnits = known(summary.eriItems?.unitsTotal, summary.totalAuditedSystemUnits);
+      const exactUnitsFinal = known(summary.eriItems?.unitsExactFinal, summary.itemsCuadradosFinalUnits);
 
       const totalSkus = known(summary.totalSkusAudited, summary.eriSku?.total);
       const exactSkusFinal = known(summary.totalSkusExactFinal, summary.eriSku?.exactFinal);

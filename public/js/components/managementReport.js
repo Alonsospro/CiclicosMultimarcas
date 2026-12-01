@@ -828,7 +828,10 @@
     const result = model.report.length ? lowestOf(indicators(total)) : null;
     const lines = sum(model.centers, c => c.lines), counted = sum(model.centers, c => c.counted);
     const inventories = sum(model.centers, c => c.inventories), closed = sum(model.centers, c => c.closed);
-    const scope = 'Solo los inventarios seleccionados en el dashboard y creados en el mes, abiertos y cerrados.';
+    const selectedCount = Array.isArray(data.selectedInventories) ? data.selectedInventories.length : null;
+    const scope = selectedCount !== null
+      ? `Selección manual de ${qty(selectedCount)} inventarios creados en el mes. El avance incluye sus conteos abiertos y cerrados.`
+      : 'Solo los inventarios seleccionados en el dashboard y creados en el mes, abiertos y cerrados.';
     const page1 = sheet(`Informe mensual · ${label}`, right, `
       <div class="mr-row mr-c4">
         ${kpi({ label: 'Resultado del mes', value: result === null ? '—' : pct(result), status: level(result), pair: [null, result], line: model.report.length ? 'El menor de unidades, códigos y valor correctos' : 'Sin inventarios cerrados' })}

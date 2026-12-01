@@ -8,6 +8,13 @@ const { authenticate, requireRole } = require('../middlewares/authMiddleware');
 
 const reports = create({ metrics: metricsService, storage: storagePath, config });
 const clean = value => (!value || value === 'undefined' || value === 'null') ? 'TODOS' : String(value);
+const parseInventoryIds = value => {
+  if (!value) return [];
+  try {
+    const parsed = JSON.parse(String(value));
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (_) { return []; }
+};
 // Center managers only see their own center.
 const centerFor = (req, value) => (req.user.role === 'ADMIN' || req.user.isSuperadmin) ? clean(value) : req.user.center;
 const fail = (res, err, where) => {
@@ -28,7 +35,7 @@ router.get('/catalog', async (req, res) => {
 router.get('/build', async (req, res) => {
   try {
     const { kind, ref, type, center } = req.query;
-    res.json({ success: true, report: await reports.build({ kind, ref, type: clean(type), center: centerFor(req, center), user: req.user }) });
+    res.json({ success: true, report: await reports.build({ kind, ref, type: clean(type), center: centerFor(req, center), inventoryIds: parseInventoryIds(req.query.inventoryIds), user: req.user }) });
   } catch (err) { fail(res, err, '/build'); }
 });
 
