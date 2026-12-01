@@ -250,14 +250,17 @@ test('a week report also reads the previous closure of each center, and nothing 
     // Week 2 was reclosed after week 3: the inventory number still decides which one came before.
     closure('5100',2,'2026-10-30T10:00:00.000Z'),
     closure('5100',3,'2026-10-20T10:00:00.000Z'),
+    closure('5100',4,'2026-11-02T10:00:00.000Z'),
     closure('1120',1,'2026-10-05T10:00:00.000Z'),
     closure('1120',3,'2026-10-20T10:00:00.000Z'),
+    closure('1120',4,'2026-11-02T10:00:00.000Z'),
     closure('1300',3,'2026-10-20T10:00:00.000Z'),
+    closure('1300',4,'2026-11-02T10:00:00.000Z'),
     closure('5100',2,'2026-10-12T10:00:00.000Z','SEMANAL')
   ]});
-  const loaded=await f.service.load({center:'TODOS',inventoryId:'GRUPO:3',type:'CICLICO'});
+  const loaded=await f.service.load({center:'TODOS',inventoryId:'GRUPO:4',type:'CICLICO'});
   const read=f.calls.filter(call=>call.kind==='read').map(call=>call.record.inventoryId).sort();
-  assert.deepEqual(read,['INV-CICLICO-1120-1','INV-CICLICO-1120-3','INV-CICLICO-1300-3','INV-CICLICO-5100-2','INV-CICLICO-5100-3']);
+  assert.deepEqual(read,['INV-CICLICO-1120-1','INV-CICLICO-1120-4','INV-CICLICO-1300-4','INV-CICLICO-5100-2','INV-CICLICO-5100-4']);
   assert.equal(loaded.find(inv=>inv.inventoryId==='INV-CICLICO-5100-1').sourceValidation.status,'not_requested');
 });
 
@@ -283,17 +286,17 @@ test('a month groups closures by the date the inventory was created, not when it
   const f=sourceFixture({active:[
     inv('INV-CICLICO-5100-1','2026-09-12T15:00:00.000Z','2026-09-20T15:00:00.000Z'),
     inv('INV-CICLICO-5100-2','2026-10-30T15:00:00.000Z','2026-11-10T15:00:00.000Z'),
-    inv('INV-CICLICO-5100-3','2026-11-01T02:00:00.000Z','2026-11-05T15:00:00.000Z'),
-    inv('INV-CICLICO-5100-4','2026-11-06T15:00:00.000Z','2026-11-09T15:00:00.000Z')
+    inv('INV-CICLICO-5100-4','2026-11-01T02:00:00.000Z','2026-11-05T15:00:00.000Z'),
+    inv('INV-CICLICO-5100-5','2026-11-06T15:00:00.000Z','2026-11-09T15:00:00.000Z')
   ]});
   const service=dashboard(f.service);
   const october=await service.getDashboardMetrics({period:'MES_ESPECIFICO',month:'2026-10'});
   // Created at 22:00 of October 31 in Bolivia: it is an October inventory, although UTC already says November.
-  assert.deepEqual(Array.from(october.filteredInventories||october.reportData.centers[0].inventories,value=>value.id||value).sort(),['INV-CICLICO-5100-2','INV-CICLICO-5100-3']);
+  assert.deepEqual(Array.from(october.filteredInventories||october.reportData.centers[0].inventories,value=>value.id||value).sort(),['INV-CICLICO-5100-2','INV-CICLICO-5100-4']);
   assert.equal(october.filters.month,'2026-10');
   const november=await service.getDashboardMetrics({period:'MES_ESPECIFICO',month:'2026-11'});
-  assert.deepEqual(Array.from(november.reportData.centers[0].inventories,value=>value.id||value),['INV-CICLICO-5100-4']);
-  assert.deepEqual(Array.from(october.reportData.centers[0].history,entry=>entry.number),['1','2','3'],'the closure before the month is read to compare');
+  assert.deepEqual(Array.from(november.reportData.centers[0].inventories,value=>value.id||value),['INV-CICLICO-5100-5']);
+  assert.deepEqual(Array.from(october.reportData.centers[0].history,entry=>entry.number),['1','2','4'],'the closure before the month is read to compare');
   const read=f.calls.filter(call=>call.kind==='read').map(call=>call.record.id);
   assert.equal(read.includes('INV-CICLICO-5100-1'),true);
 });

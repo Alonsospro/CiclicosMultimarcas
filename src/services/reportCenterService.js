@@ -231,9 +231,9 @@ function create({ metrics, storage, config }) {
       sourceIssues: (current.sourceDiagnostics || []).filter(row => row.status && row.status !== 'valid').length,
       selectedInventory: current.selectedInventory || null,
       inventoryIds: cleanInventoryIds,
-      selectedInventories: kind === 'MENSUAL'
+      selectedInventories: kind === 'MENSUAL' && cleanInventoryIds.length
         ? (current.availableInventories || []).filter(inv => cleanInventoryIds.includes(String(inv.id || inv.inventoryId || '')))
-        : [],
+        : undefined,
       metrics: current
     };
   }
