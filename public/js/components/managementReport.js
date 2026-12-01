@@ -626,9 +626,6 @@
         return day > today || !lines ? null : running / lines * 100;
       });
     };
-    // A closure's quantities, as a group the indicators understand.
-    const asGroup = list => ({ units: sum(list, c => c.totalUnits), unitsExact: sum(list, c => c.exactUnits), skus: sum(list, c => c.totalCodes),
-      skusExact: sum(list, c => c.exactCodes), value: sum(list, c => c.totalValue), valueExact: sum(list, c => c.exactValue) });
     const closures = timeline.closures.slice().sort((a, b) => (Date.parse(a.date) || 0) - (Date.parse(b.date) || 0));
     const groupKey = closure => closure.number ? `T${closure.number}` : 'Sin terminación';
     const groups = [...new Set(closures.map(groupKey))];
@@ -641,7 +638,7 @@
         return day > today || !inventories ? null : running / inventories * 100;
       });
     };
-    return { month, days, today, centers, closures, groups, groupKey, asGroup, progress, closedProgress, closuresOn, report };
+    return { month, days, today, centers, closures, groups, groupKey, progress, closedProgress, closuresOn, report };
   }
 
   // Overlapping areas over the days of the month: lines counted and inventories closed, both cumulative.
@@ -685,10 +682,21 @@
     return [make('ALL', 'General', model.closures), ...model.centers.map(c => make(c.code, c.name, model.closures.filter(closure => closure.center === c.code)))];
   }
   function closureSeries(model, view, { allVisible = false } = {}) {
-    const groups = view.perDay.map(list => list.length ? indicators(model.asGroup(list)) : null);
-    const names = view.perDay.map(list => list.map(closure => `${model.groupKey(closure)}${view.code === 'ALL' ? ` ${closure.center}` : ''}`).join(', '));
+    const mean = values => values.length ? values.reduce((total, value) => total + value, 0) / values.length : null;
+    // Keep same-day inventories distinct in the calculation; the chart point is
+    // their arithmetic mean, never a pooled result across unrelated inventories.
+    const groups = view.perDay.map(list => list.length ? {
+      units: mean(list.map(closure => closureIndicators(closure).units).filter(value => value !== null)),
+      codes: mean(list.map(closure => closureIndicators(closure).codes).filter(value => value !== null)),
+      money: mean(list.map(closure => closureIndicators(closure).money).filter(value => value !== null)),
+      result: mean(list.map(closure => {
+        const values = closureIndicators(closure);
+        return lowestOf([values.units, values.codes, values.money]);
+      }).filter(value => value !== null))
+    } : null);
+    const names = view.perDay.map(list => list.map(closure => `${closure.type || 'Inventario'} · ${closure.name || closure.id} · ${model.groupKey(closure)}`).join(', '));
     const line = (key, label, color, extra = {}) => {
-      const values = groups.map(i => i === null ? null : key === 'result' ? lowestOf(i) : i[key]);
+      const values = groups.map(i => i === null ? null : key === 'result' ? i.result : i[key]);
       return { key, label, color, width: 2, connect: true, values, ...extra,
         tips: values.map((value, index) => value === null ? '' : `${view.name} · ${dayLabel(model.days[index])} (${names[index]}) · ${label.toLowerCase()}: ${pct(value)}`) };
     };
@@ -736,32 +744,22 @@
   }
 
   function closureTable(model) {
-    const resultOf = list => {
-      if (!list.length) return null;
-      return lowestOf(indicators(model.asGroup(list)));
+    const resultOf = closure => {
+      const indicatorsForClosure = closureIndicators(closure);
+      return lowestOf([indicatorsForClosure.units, indicatorsForClosure.codes, indicatorsForClosure.money]);
     };
-    const cell = list => {
-      if (!list.length) return '<td class="mr-center mr-more">—</td>';
-      const value = resultOf(list);
-      return `<td class="mr-cell lvl-${level(value).key}">${value === null ? '—' : pct(value)}</td>`;
-    };
-    // The month is the arithmetic mean of each week's final result. Pooling every
-    // row first weights weeks with more stock more heavily and changes the meaning
-    // of the monthly average. ERU is intentionally not part of resultOf().
-    const averageCell = lists => {
-      const weeklyResults = lists.map(resultOf).filter(value => value !== null);
-      if (!weeklyResults.length) return '<td class="mr-center mr-more">—</td>';
-      const average = weeklyResults.reduce((total, value) => total + value, 0) / weeklyResults.length;
-      return `<td class="mr-cell lvl-${level(average).key}">${pct(average)}</td>`;
-    };
-    const ofCenter = code => model.closures.filter(closure => closure.center === code);
-    const groupsOf = list => model.groups.map(key => list.filter(closure => model.groupKey(closure) === key));
-    const rows = model.centers.map(c => {
-      const closures = ofCenter(c.code);
-      return `<tr><th>${esc(c.name)}</th>${groupsOf(closures).map(cell).join('')}${averageCell(groupsOf(closures))}</tr>`;
+    const rows = model.closures.map(closure => {
+      const result = resultOf(closure);
+      const center = model.centers.find(item => item.code === closure.center);
+      const week = closure.number ? `Semana ${Number(closure.number) || closure.number}` : 'Sin semana';
+      return `<tr><td class="mr-strong">${esc(center?.name || closure.center)}</td><td>${esc(week)}</td><td>${esc(closure.name || closure.id)}</td><td>${esc(closure.type || '—')}</td><td>${esc(dayLabel(countDayOf(closure.date)))}</td><td class="mr-cell lvl-${level(result).key}">${pct(result)}</td></tr>`;
     }).join('');
-    return `<table class="mr-heat" data-split><thead><tr><th>Centro</th>${model.groups.map(key => `<th>${esc(key)}</th>`).join('')}<th>Mes</th></tr></thead>
-      <tbody>${rows}</tbody><tfoot><tr><th>General</th>${groupsOf(model.closures).map(cell).join('')}${averageCell(groupsOf(model.closures))}</tr></tfoot></table>`;
+    // Average each inventory's final result once; equal suffixes across types
+    // remain separate observations. ERU is intentionally excluded.
+    const results = model.closures.map(resultOf).filter(value => value !== null);
+    const average = results.length ? results.reduce((total, value) => total + value, 0) / results.length : null;
+    return `<table class="mr-heat" data-split><thead><tr><th>Centro</th><th>Semana</th><th>Inventario</th><th>Tipo</th><th>Fecha de cierre</th><th>Resultado final</th></tr></thead>
+      <tbody>${rows || '<tr><td colspan="6">Sin inventarios cerrados.</td></tr>'}</tbody><tfoot><tr><th colspan="5">Promedio de todos los inventarios cerrados (${qty(results.length)})</th><td class="mr-cell lvl-${level(average).key}">${average === null ? '—' : pct(average)}</td></tr></tfoot></table>`;
   }
 
   // Codes counted by ABC class: general first, then each center.
