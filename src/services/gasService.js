@@ -340,11 +340,13 @@ class GasService {
 
   async fetchSpreadsheetItems(spreadsheetUrl, record={}) {
     const source=await this.readInventorySpreadsheet({...record,spreadsheetUrl});
-    const weekly=source.schemaVersion===contract.weeklyVersion || source.manifest?.schemaVersion===contract.weeklyVersion;
-    if(contract.isWeeklyType(record.type)&&!weekly)throw new Error('El cierre semanal no utiliza el esquema semanal confirmado de 44 columnas.');
-    const columns=weekly?contract.weeklyColumns:contract.columns;
+    const schemaVersion=[contract.weeklyVersion, contract.lubricantesVersion].find(
+      v=>source.schemaVersion===v || source.manifest?.schemaVersion===v
+    ) || null;
+    if(contract.isWeeklyType(record.type)&&!schemaVersion)throw new Error('El cierre semanal no utiliza el esquema semanal confirmado de 44 columnas.');
+    const columns=contract.columnsForSchema(schemaVersion);
     return source.rows.map(row=>contract.normalize({...Object.fromEntries(columns.map((key,i)=>[key,row[i]])),
-      ...(weekly?{Schema_Version:contract.weeklyVersion}:{})}));
+      ...(schemaVersion?{Schema_Version:schemaVersion}:{})}));
   }
   async readInventorySpreadsheet(record) {
     const url=record.spreadsheetUrl||record.driveUrl||'';
@@ -357,17 +359,23 @@ class GasService {
   async fetchProductsFromScript(type,center) {
     const result=await gasRequest(this.getUrlForType(type),{action:'getProducts',type,center:config.getCenterCode(center)});
     if(!Array.isArray(result.items))throw new Error('Apps Script no devolvió una lista válida.');
-    const weekly=contract.usesWeeklySchema(type);
-    if(weekly&&result.schemaVersion!==contract.weeklyVersion)throw new Error('Actualice el Apps Script de este inventario a las 44 columnas antes de cargar o contar.');
-    const columns=weekly?contract.weeklyColumns:contract.columns;
+    const expectedSchema=contract.schemaVersionForType(type);
+    if(expectedSchema&&result.schemaVersion!==expectedSchema){
+      throw new Error(expectedSchema===contract.lubricantesVersion
+        ?'Actualice el Apps Script de Lubricantes a la nueva estructura de 44 columnas antes de cargar o contar.'
+        :'Actualice el Apps Script de este inventario a las 44 columnas antes de cargar o contar.');
+    }
+    const columns=contract.columnsForSchema(expectedSchema);
     return result.items.map((row,index)=>({...contract.normalize({...(Array.isArray(row)?Object.fromEntries(columns.map((key,i)=>[key,row[i]])):row),
-      ...(weekly?{Schema_Version:contract.weeklyVersion}:{})}),id:row.id||('ITEM-SHEET-'+index)}));
+      ...(expectedSchema?{Schema_Version:expectedSchema}:{})}),id:row.id||('ITEM-SHEET-'+index)}));
   }
 
   mapRawRowsToColumns(rawRows = [], type = '') {
     if(contract.usesWeeklySchema(type))return rawRows.map((row,index)=>{
-      if(Array.isArray(row)&&row.length!==contract.weeklyColumns.length)throw new Error('Este inventario requiere el formato de '+contract.weeklyColumns.length+' columnas.');
-      const item=contract.normalize({...(Array.isArray(row)?Object.fromEntries(contract.weeklyColumns.map((key,i)=>[key,row[i]])):row),Schema_Version:contract.weeklyVersion});
+      const schemaVersion=contract.schemaVersionForType(type);
+      const schemaColumns=contract.columnsForSchema(schemaVersion);
+      if(Array.isArray(row)&&row.length!==schemaColumns.length)throw new Error('Este inventario requiere el formato de '+schemaColumns.length+' columnas.');
+      const item=contract.normalize({...(Array.isArray(row)?Object.fromEntries(schemaColumns.map((key,i)=>[key,row[i]])):row),Schema_Version:schemaVersion});
       return {...item,id:item.id||'ITEM-'+index};
     });
     const parseNum = (val, fallback = 0) => this.parseCurrencyOrNumber(val, fallback);
@@ -659,7 +667,7 @@ class GasService {
   }
 
   formatItemsToColumns(items=[]) {
-    return items.map(raw=>{const item=contract.normalize(raw);return (contract.isWeekly(item)?contract.weeklyColumns:contract.columns).map(key=>item[key]??'');});
+    return items.map(raw=>{const item=contract.normalize(raw);return (contract.isWeekly(item)?contract.columnsForSchema(item.Schema_Version):contract.columns).map(key=>item[key]??'');});
   }
 
   formatItemsTo17Columns(items = []) {
@@ -711,8 +719,9 @@ class GasService {
   }
 
   async upsertCountToGAS(type,payload) {
+    const schemaVersion=contract.schemaVersionForType(type);
     const postBody={...payload,action:'upsertCount',type:String(type||payload.type||'CICLICO').toUpperCase(),
-      ...(contract.usesWeeklySchema(type)?{schemaVersion:contract.weeklyVersion}:{}),
+      ...(schemaVersion?{schemaVersion}:{}),
       center:config.getCenterCode(payload.center||payload.centro),sku:String(payload.sku||payload.SKU||'').trim(),
       barcode:String(payload.barcode||payload.Codigo_Barras||'').trim(),location:String(payload.location||payload.Ubicacion||'').trim(),
       almacen:String(payload.almacen||payload.warehouse||payload.Almacen||'').trim()};
@@ -724,16 +733,18 @@ class GasService {
   }
 
   async batchUpsertCountsToGAS(type,payload) {
+    const schemaVersion=contract.schemaVersionForType(type);
     return gasRequest(this.getUrlForType(type),{...payload,action:'batchUpsertCounts',type,center:config.getCenterCode(payload.center),
-      ...(contract.usesWeeklySchema(type)?{schemaVersion:contract.weeklyVersion}:{})});
+      ...(schemaVersion?{schemaVersion}:{})});
   }
 
   async syncFinalInventoryToGAS(type,payload) {
     const record=payload.driveRecord||{};
-    const items=(record.items||payload.items||[]).map(contract.finalItem);
+    const schemaVersion=contract.schemaVersionForType(type);
+    const items=(record.items||payload.items||[]).map(item=>contract.finalItem(item,schemaVersion));
     if(!items.length)throw new Error('No se puede cerrar un inventario vacío.');
     return gasRequest(this.getUrlForType(type),{...payload,action:'createFinalFile',type,
-      ...(contract.usesWeeklySchema(type)?{schemaVersion:contract.weeklyVersion}:{}),
+      ...(schemaVersion?{schemaVersion}:{}),
       center:config.getCenterCode(payload.center||record.center),
       driveRecord:{...record,items,justifications:record.justifications||payload.justifications||[]}}, {file:true});
   }
@@ -754,8 +765,9 @@ class GasService {
   }
 
   async saveJustificationToGAS(type,payload) {
+    const schemaVersion=contract.schemaVersionForType(type);
     return gasRequest(this.getUrlForType(type),{...payload,action:'saveJustification',type,center:config.getCenterCode(payload.center),
-      ...(contract.usesWeeklySchema(type)?{schemaVersion:contract.weeklyVersion}:{})});
+      ...(schemaVersion?{schemaVersion}:{})});
   }
 
   async runGasDiagnostics() {

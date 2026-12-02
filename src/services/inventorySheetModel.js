@@ -28,7 +28,7 @@ const fields = {
 };
 const aliases = new Map();
 for (const [field, names] of Object.entries(fields)) for (const name of [field, ...names]) aliases.set(key(name), field);
-for (const field of [...contract.columns, ...contract.weeklyColumns]) {
+for (const field of [...contract.columns, ...contract.weeklyColumns, ...contract.lubricantesColumns]) {
   if (!aliases.has(key(field))) aliases.set(key(field), field);
 }
 
@@ -85,9 +85,18 @@ function normalizeItem(raw, index = 0) {
 }
 
 function normalizeTable(headers, rows, schemaVersion) {
-  const weekly = schemaVersion === contract.weeklyVersion || headers.some(h => key(h) === 'cantidadfisicafinal');
+  const headerKeys = headers.map(key);
+  const lubricantes = schemaVersion === contract.lubricantesVersion
+    || (!headerKeys.includes('cantidadfisicafinal') && headerKeys.includes('total1erconteo') && headerKeys.includes('total1erreconteo'));
+  const weekly = !lubricantes && (schemaVersion === contract.weeklyVersion || headerKeys.includes('cantidadfisicafinal'));
   const tableAliases = new Map(aliases);
-  if (weekly) contract.weeklyHeaders.forEach((header, i) => tableAliases.set(key(header), contract.weeklyColumns[i]));
+  if (lubricantes) {
+    contract.lubricantesHeaders.forEach((header, i) => tableAliases.set(key(header), contract.lubricantesColumns[i]));
+    tableAliases.set(key('Estado de Justificacion'), 'Estado');
+    tableAliases.set(key('Estado de Justificacion Final'), 'Estado_Justificacion_2');
+  } else if (weekly) {
+    contract.weeklyHeaders.forEach((header, i) => tableAliases.set(key(header), contract.weeklyColumns[i]));
+  }
   const columns = headers.map(h => tableAliases.get(key(h)));
   const recognized = columns.filter(Boolean);
   if (new Set(recognized).size !== recognized.length) throw new Error('Hay encabezados ambiguos que representan la misma columna');
@@ -98,7 +107,8 @@ function normalizeTable(headers, rows, schemaVersion) {
   return rows.filter(row => row.some(hasValue)).map((row, index) => {
     const raw = {};
     columns.forEach((field, i) => { if (field) raw[field] = row[i]; });
-    if (weekly) raw.Schema_Version = contract.weeklyVersion;
+    if (lubricantes) raw.Schema_Version = contract.lubricantesVersion;
+    else if (weekly) raw.Schema_Version = contract.weeklyVersion;
     return normalizeItem(raw, index);
   });
 }

@@ -471,7 +471,8 @@ class InventoryService {
       if(!mappedItems.length&&cleanType!=='BARRIDO')throw new Error('La hoja del centro está vacía; no se creó el inventario.');
       mappedItems=mappedItems.map((item,index)=>({
         ...Object.fromEntries(contract.columns.slice(0,11).map(key=>[key,item[key]??''])),
-        ...(contract.isWeekly(item)?{Schema_Version:contract.weeklyVersion}:{}),
+        ...(contract.isWeekly(item)?{Schema_Version:item.Schema_Version||contract.schemaVersionForType(cleanType)||contract.weeklyVersion,
+          ...(contract.has(item.Sobrestock)?{Sobrestock:item.Sobrestock}:{})}:{}),
         id:'ITEM-'+index,Stock_Fisico:null,Stock_Buen_Estado:null,Stock_Total:null,Mal_estado:0,Estado:'Pendiente',locked:false
       }));
     }
@@ -579,7 +580,8 @@ class InventoryService {
           throw new Error(`Ya existe un inventario ${id}; elija otra terminación para este centro.`);
         const prepared=items.map((item,index)=>({
           ...Object.fromEntries(contract.columns.slice(0,11).map(key=>[key,item[key]??''])),
-          ...(contract.isWeekly(item)?{Schema_Version:contract.weeklyVersion}:{}),
+          ...(contract.isWeekly(item)?{Schema_Version:item.Schema_Version||contract.schemaVersionForType(cleanType)||contract.weeklyVersion,
+            ...(contract.has(item.Sobrestock)?{Sobrestock:item.Sobrestock}:{})}:{}),
           id:id+'-'+index,Stock_Fisico:null,Stock_Buen_Estado:null,Stock_Total:null,Mal_estado:0,Estado:'Pendiente',locked:false
         }));
         // MENSUAL is shown as LUBRICANTES; only the visible name changes, never the ID or type.

@@ -13,7 +13,7 @@ write('public/js/inventoryContract.js', contract + '\nwindow.InventoryContract =
 
 const START = '// Canonical quantities:', END = '\n})();\n';
 for (const file of ['integrations/apps-script/InventoryWebhook.gs', 'integrations/apps-script/InventoryWebhookSemanales.gs',
-  'integrations/apps-script/produccion/InventoryWebhookSemanales.gs']) {
+  'integrations/apps-script/produccion/InventoryWebhookSemanales.gs', 'integrations/apps-script/produccion/InventoryWebhookLubricantes.gs']) {
   if (!fs.existsSync(path.join(root, file))) continue;
   const source = read(file);
   const start = source.indexOf(START), end = source.indexOf(END, start);

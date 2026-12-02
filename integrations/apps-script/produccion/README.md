@@ -28,7 +28,7 @@ Ver [docs/semanales-44-columnas.md](../../../docs/semanales-44-columnas.md).
 
 ## Lubricantes (MENSUAL)
 
-El archivo **MENSUALES NIBOL MULTIMARCAS** usa el mismo `InventoryWebhookSemanales.gs` y las mismas 44 columnas. La appweb envía el esquema de 44 columnas para `MENSUAL` igual que para `SEMANAL` (`usesWeeklySchema` en el contrato). Las reglas propias de semanales, como la confiabilidad de contadores, siguen solo para `SEMANAL`. Un inventario de Lubricantes creado con 40 columnas debe sincronizarse desde Sheets, con la hoja ya en 44 columnas, antes de seguir contando.
+El archivo **MENSUALES NIBOL MULTIMARCAS** usa su propio script `InventoryWebhookLubricantes.gs` (`LUBRICANTES_44_V1`), con las 44 columnas reorganizadas: `M` guarda `Diferencia Final` (`Cantidad Física Final - Stock Sistema`), `N:T` 1er Conteo, `U:Z` Reconteo 1, `AA:AF` Justificación 1, `AG:AL` Reconteo 2 y `AM:AR` Justificación Final. La appweb envía `LUBRICANTES_44_V1` para `MENSUAL` (`schemaVersionForType` en el contrato) y conserva compatibilidad de lectura con los cierres anteriores (`WEEKLY_44_V1` y 40 columnas). Las reglas propias de semanales, como la confiabilidad de contadores, siguen solo para `SEMANAL`.
 
 Los cierres de Lubricantes se guardan en la carpeta **Finalizados Lubricantes** (`1uGPsBz620T_wYXQB0IFlxFjc93fnVeo7`). En el proyecto de Apps Script de Lubricantes, la propiedad `ROOT_MENSUAL` debe tener ese ID; sin ella el cierre falla con "Falta ROOT_MENSUAL".
 

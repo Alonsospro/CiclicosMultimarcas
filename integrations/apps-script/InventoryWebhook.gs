@@ -156,10 +156,11 @@ const DEFAULT_HEADERS = [
 const InventoryContract = (() => {
   const columns = ["SKU","Codigo_Barras","Descripcion","Ubicacion","Ubicacion_1","Ubicacion_2","Almacen","Clasificacion_ABC","Unidad","Costo_Unitario","Stock_Sistema","Stock_Total","Stock_Buen_Estado","Mal_estado","Diferencia","Costo_Diferencia","Fecha_Ultimo_Conteo","Responsable","Fecha_Primera_Justificacion","Estado","Razon","Comentario_Justificacion","Responsable_Justificacion","Fecha_Reconteo","Stock_Total_Reconteo","Reconteo","Malestado_Reconteo","Diferencia_Final","Costo_Diferencia_Final","Fecha_Justificacion_2","Estado_Justificacion_2","Razon_Justificacion_2","Comentario_Justificacion_2","Responsable_Justificacion_2","Fecha_Reconteo_2","Stock_Total_Reconteo_2","Reconteo_2","Malestado_Reconteo_2","Diferencia_Final_2","Costo_Diferencia_Final_2"];
   const has = v => v !== undefined && v !== null && String(v).trim() !== '';
-  // Weekly sheets (44 columns A:AR): G holds the overstock location, K the system stock
+  // Weekly sheets (44 columns A:AR): G holds the overstock location, L the system stock
   // as the immutable starting point and M the reconciled final physical quantity.
   const weeklyVersion = 'WEEKLY_44_V1';
-  const weeklyVersions = [weeklyVersion, 'WEEKLY_43_V1'];
+  const lubricantesVersion = 'LUBRICANTES_44_V1';
+  const weeklyVersions = [weeklyVersion, 'WEEKLY_43_V1', lubricantesVersion];
   const weeklyColumns = [...columns.slice(0,6), 'Sobrestock', ...columns.slice(6,11), 'Cantidad_Fisica_Final', ...columns.slice(11,23),
     'Cantidad_Justificada_1', ...columns.slice(23,34), 'Cantidad_Justificada_2', ...columns.slice(34)];
   const weeklyMasterColumns = weeklyColumns.slice(0, weeklyColumns.indexOf('Stock_Sistema') + 1);
@@ -171,10 +172,35 @@ const InventoryContract = (() => {
     'Fecha de Justificacion 2','Estado de Jutificacion 2','Razon Justificacion 2','Comentario Justificacion 2',
     'Responsable Justificacion 2','Cant. Justificada 2','Fecha Reconteo 2','Total Reconteo 2','Reconteo B/E 2',
     'Reconteo M/E 2','Diferencia Reconteo 2','Costo Diferencia Reconteo 2'];
+  // Lubricantes (MENSUAL): 44 columns A:AR. M holds the reconciled net difference (Diferencia Final),
+  // followed by 1er Conteo (N:T), Reconteo 1 (U:Z), Justificación 1 (AA:AF), Reconteo 2 (AG:AL) and Justificación Final (AM:AR).
+  const lubricantesColumns = [
+    ...weeklyMasterColumns,
+    'Diferencia_Neta_Final',
+    ...columns.slice(11,18),
+    ...columns.slice(23,29),
+    ...columns.slice(18,23), 'Cantidad_Justificada_1',
+    ...columns.slice(34,40),
+    ...columns.slice(29,34), 'Cantidad_Justificada_2'
+  ];
+  const lubricantesHeaders = ['Sku','Codigo de Barras','Descripcion','Ubicacion','Ubicación 1','Ubicación 2','Sobrestock','Almacen',
+    'CLasificacion ABC','Unidad','Costo Unitario','Stock Sistema','Diferencia Final','Total 1er Conteo','Conteo B/E',
+    'Conteo M/E','Diferencia','Costo Diferencia','Fecha Ultimo Conteo','Responsable Conteo','Fecha Reconteo 1',
+    'Total 1er Reconteo','Reconteo 1 B/E','Reconteo 1 M/E','Diferencia 1er Reconteo','Costo Diferencia 1er Reconteo',
+    'Fecha de Justificacion','Estado de Jutificacion','Razon Justificacion','Comentario Justificacion',
+    'Responsable Justificacion','Cant. Justificada','Fecha Reconteo 2','Total Reconteo 2','Reconteo B/E 2',
+    'Reconteo M/E 2','Diferencia Reconteo 2','Costo Diferencia Reconteo 2','Fecha de Justificacion Final',
+    'Estado de Jutificacion Final','Razon Justificacion Final','Comentario Justificacion Final',
+    'Responsable Justificacion Final','Cant. Justificada Final'];
   const isWeekly = r => weeklyVersions.includes(r?.Schema_Version);
+  const isWeeklyLayout = layout => weeklyVersions.includes(layout);
   const isWeeklyType = type => ['SEMANAL','SEMANALES'].includes(String(type || '').trim().toUpperCase());
-  // Lubricantes (stored as MENSUAL) and Cíclicos also use the 44-column sheets; their old closures keep 40 columns.
-  const usesWeeklySchema = type => isWeeklyType(type) || ['MENSUAL','MENSUALES','CICLICO','CICLICOS'].includes(String(type || '').trim().toUpperCase());
+  const isLubricantesType = type => ['MENSUAL','MENSUALES'].includes(String(type || '').trim().toUpperCase());
+  // Lubricantes (stored as MENSUAL) and Cíclicos also use 44-column sheets; their old closures keep 40 columns.
+  const usesWeeklySchema = type => isWeeklyType(type) || isLubricantesType(type) || ['CICLICO','CICLICOS'].includes(String(type || '').trim().toUpperCase());
+  const schemaVersionForType = type => isLubricantesType(type) ? lubricantesVersion : (usesWeeklySchema(type) ? weeklyVersion : null);
+  const columnsForSchema = schema => schema === lubricantesVersion ? lubricantesColumns : (weeklyVersions.includes(schema) ? weeklyColumns : columns);
+  const headersForSchema = schema => schema === lubricantesVersion ? lubricantesHeaders : (weeklyVersions.includes(schema) ? weeklyHeaders : columns);
   const first = (...v) => v.find(has);
   const identity = v => String(v ?? '').trim().toUpperCase();
   function number(v, label, fallback = 0) {
@@ -234,6 +260,7 @@ const InventoryContract = (() => {
       const physical=latestPhysical(r);
       r.Cantidad_Fisica_Final=has(physical)?physical+adjustment(r,1)+adjustment(r,2):null;
       if(has(r.Cantidad_Fisica_Final)&&!Number.isSafeInteger(r.Cantidad_Fisica_Final))throw new Error('Cantidad final fuera de rango');
+      r.Diferencia_Neta_Final=has(r.Cantidad_Fisica_Final)?r.Cantidad_Fisica_Final-r.Stock_Sistema:null;
     }
     return r;
   }
@@ -343,7 +370,7 @@ const InventoryContract = (() => {
         ||![p.stockBuenEstado,p.stockFisico,p.stockTotal].some(has))throw new Error('Inicio semanal inválido');
       // A newly created inventory starts its own observations; the previous cycle stays in its archived copy.
       original={...Object.fromEntries(weeklyMasterColumns.map(key=>[key,original[key]])),
-        Schema_Version:weeklyVersion,id:original.id};
+        Schema_Version:original.Schema_Version||weeklyVersion,id:original.id};
     }
     const r=normalize(original);
     const rec2=p.isReconteo2===true || ['RECONTEO_2','RECONTEO 2'].includes(identity(p.countPhase));
@@ -420,15 +447,17 @@ const InventoryContract = (() => {
     }
     return normalize(r);
   }
-  function finalItem(raw){
+  function finalItem(raw, targetSchema){
     const r=normalize(raw);
     if(!r.SKU||!r.Almacen||!has(r.Stock_Total))throw new Error('Cierre incompleto: SKU, almacén y primer conteo son obligatorios');
-    const result=Object.fromEntries((isWeekly(r)?weeklyColumns:columns).map(k=>[k,r[k]??'']));
-    if(isWeekly(r))result.Schema_Version=weeklyVersion;
+    const version=isWeekly(r)?(targetSchema&&weeklyVersions.includes(targetSchema)?targetSchema:(r.Schema_Version===lubricantesVersion?lubricantesVersion:weeklyVersion)):null;
+    const result=Object.fromEntries((version?columnsForSchema(version):columns).map(k=>[k,r[k]??'']));
+    if(version)result.Schema_Version=version;
     return result;
   }
   function member(r){return JSON.stringify([identity(r.SKU||r.sku),identity(r.Almacen||r.almacen||r.warehouse),identity(r.Ubicacion||r.ubicacion||r.location)]);}
-  return {columns,weeklyColumns,weeklyMasterColumns,weeklyHeaders,weeklyVersion,weeklyVersions,isWeekly,isWeeklyType,usesWeeklySchema,stages,has,first,identity,number,quantity,date,
+  return {columns,weeklyColumns,weeklyMasterColumns,weeklyHeaders,weeklyVersion,lubricantesColumns,lubricantesHeaders,lubricantesVersion,weeklyVersions,
+    isWeekly,isWeeklyLayout,isWeeklyType,isLubricantesType,usesWeeklySchema,schemaVersionForType,columnsForSchema,headersForSchema,stages,has,first,identity,number,quantity,date,
     normalize,status,update,finalItem,member,latestStage,latestPhysical,adjustment,compensationNeeded,resolveJustification,differenceDetail,restoreCompensation,finalQuantity,isValidLocation,locationScore};
 })();
 
