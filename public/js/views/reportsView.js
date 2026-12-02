@@ -156,7 +156,7 @@ window.ReportsView = {
     const endWait = window.DeerLoader?.show('Cargando inventarios del mes...');
     try {
       const { type, center } = this.filters();
-      const data = await window.API.getMonthlyReport({ month: ref, type, center, inventoryId: 'TODOS' });
+      const data = await window.API.getMonthlyReport({ month: ref, type, center, inventoryId: 'TODOS', includeExcluded: true });
       const options = [...new Map((data.current?.availableInventories || [])
         .filter(inv => !String(inv.id || inv.inventoryId || '').startsWith('REC-'))
         .map(inv => [String(inv.id || inv.inventoryId || ''), inv])

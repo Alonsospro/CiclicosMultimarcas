@@ -108,7 +108,8 @@ router.get('/monthly-report', authenticate, async (req, res) => {
     const { type, center, month, inventoryId } = req.query;
     const clean = value => (!value || value === 'undefined' || value === 'null') ? 'TODOS' : value;
     const targetCenter = (req.user.role === 'ADMIN' || req.user.isSuperadmin) ? clean(center) : req.user.center;
-    const data = await metricsService.getMonthlyReport({ type: clean(type), center: targetCenter || 'TODOS', inventoryId: clean(inventoryId), month });
+    const data = await metricsService.getMonthlyReport({ type: clean(type), center: targetCenter || 'TODOS', inventoryId: clean(inventoryId), month,
+      includeExcluded: String(req.query.includeExcluded || '').toLowerCase() === 'true' });
     res.json({ success: true, ...data });
   } catch (err) {
     console.error('[dashboardRoutes] Error in /monthly-report:', err);

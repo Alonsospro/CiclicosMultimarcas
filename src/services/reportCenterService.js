@@ -155,7 +155,7 @@ function create({ metrics, storage, config }) {
     return Array.isArray(list) ? list : [];
   };
   const keyOf = entry => [entry.kind, entry.ref, entry.type || 'TODOS', entry.center || 'TODOS'].join('|');
-  const metricsFor = params => metrics.getDashboardMetrics({ type: 'TODOS', center: 'TODOS', inventoryId: 'TODOS', period: 'TODO', ...params });
+  const metricsFor = params => metrics.getDashboardMetrics({ type: 'TODOS', center: 'TODOS', inventoryId: 'TODOS', period: 'TODO', ...params, includeExcluded: true });
 
   async function catalog({ type = 'TODOS', center = 'TODOS', refresh = false } = {}) {
     const base = await metricsFor({ type, center, forceRefresh: refresh });

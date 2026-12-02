@@ -29,17 +29,17 @@ const getInventoryIdentifier = value => {
   }
   return '';
 };
-const EXCLUDED_REPORT_TERMINATIONS = new Set(['3']);
-const EXCLUDED_REPORT_INVENTORIES = new Set([
+const EXCLUDED_METRIC_TERMINATIONS = new Set(['3']);
+const EXCLUDED_METRIC_INVENTORIES = new Set([
   'INV-CICLICO-1300-1',
   'INV-MENSUAL-1300-2',
   'INV-CICLICO-1300-2'
 ].map(norm));
 const inventoryIdentity = value => norm(value).replace(/_final_.*$/i, '').replace(/\.(xlsx|xls|csv)$/i, '');
-const excludedFromReports = group => group.filter(record => !child(record)).some(record => {
+const excludedFromMetrics = group => group.filter(record => !child(record)).some(record => {
   const identifiers = [record.id, record.inventoryId, record.fileName, record.name, ...(record.aliases || [])];
-  return identifiers.some(value => value && EXCLUDED_REPORT_INVENTORIES.has(inventoryIdentity(value)))
-    || EXCLUDED_REPORT_TERMINATIONS.has(getInventoryIdentifier(record));
+  return identifiers.some(value => value && EXCLUDED_METRIC_INVENTORIES.has(inventoryIdentity(value)))
+    || EXCLUDED_METRIC_TERMINATIONS.has(getInventoryIdentifier(record));
 });
 
 // Calendar month in Bolivia: an inventory created on the night of day 31 belongs to that month, not to the next UTC one.
@@ -185,7 +185,7 @@ class MetricsSourceService {
     return value;
   }
 
-  async load({ type = 'TODOS', center = 'TODOS', inventoryId = 'TODOS', month = null, startDate = null, endDate = null, refresh = false, includeChildren = false } = {}) {
+  async load({ type = 'TODOS', center = 'TODOS', inventoryId = 'TODOS', month = null, startDate = null, endDate = null, refresh = false, includeChildren = false, includeExcluded = false } = {}) {
     const candidates = [];
     for (const [dir, isHistory] of [[storage.getHistoryDirectory(), true], [storage.getInventoriesDirectory(), false]]) {
       for (const file of storage.listFiles(dir).filter(f => f.endsWith('.json'))) {
@@ -224,9 +224,9 @@ class MetricsSourceService {
       }
     }
 
-    // Explicitly excluded inventory IDs and termination 3 are omitted from all
-    // metric/report reads; their source records remain untouched in storage/history.
-    const eligibleGroups = groups.filter(group => !excludedFromReports(group));
+    // Dashboard metrics keep the historical exclusions; the report center opts out
+    // so users can choose which inventories belong in each generated report.
+    const eligibleGroups = includeExcluded ? groups : groups.filter(group => !excludedFromMetrics(group));
     const primaryGroups = includeChildren ? eligibleGroups : eligibleGroups.filter(group => group.some(record => !child(record)));
     const inventories = new Array(primaryGroups.length);
     const isGroupFilter = String(inventoryId || '').startsWith('GRUPO:');

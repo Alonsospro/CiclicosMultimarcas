@@ -167,7 +167,7 @@ class MetricsService {
     return metricsSources.load(filters);
   }
 
-  async getDashboardMetrics({ type = 'TODOS', center = 'TODOS', inventoryId = 'TODOS', inventoryIds = [], period = 'TODO', month = null, startDate = null, endDate = null, forceRefresh = false }) {
+  async getDashboardMetrics({ type = 'TODOS', center = 'TODOS', inventoryId = 'TODOS', inventoryIds = [], period = 'TODO', month = null, startDate = null, endDate = null, forceRefresh = false, includeExcluded = false }) {
     if (forceRefresh) {
       this.invalidateCache({sources:true});
     }
@@ -188,7 +188,7 @@ class MetricsService {
       : cleanPeriod === 'MES_ESPECIFICO' && /^\d{4}-\d{2}$/.test(String(month || '')) ? month : null;
 
     // Check calculation cache
-    const cacheKey = `${cleanType}_${cleanCenter}_${cleanInventoryId}_${JSON.stringify(cleanInventoryIds)}_${cleanPeriod}_${creationMonth || ''}_${startDate || ''}_${endDate || ''}`;
+    const cacheKey = `${cleanType}_${cleanCenter}_${cleanInventoryId}_${JSON.stringify(cleanInventoryIds)}_${cleanPeriod}_${creationMonth || ''}_${startDate || ''}_${endDate || ''}_${includeExcluded ? 'include-excluded' : 'default-exclusions'}`;
     const nowTs = Date.now();
     const cachedItem = metricsCalculationCache.get(cacheKey);
     if (!forceRefresh && cachedItem && (nowTs - cachedItem.timestamp < METRICS_CALCULATION_CACHE_TTL)) {
@@ -235,7 +235,7 @@ class MetricsService {
     const inventories = await this.getAllInventoriesData({type:cleanType, center:cleanCenter, inventoryId:cleanInventoryId, month:creationMonth,
       startDate:isValidDate(effectiveStartDate) ? effectiveStartDate.toISOString() : null,
       endDate:isValidDate(effectiveEndDate) ? effectiveEndDate.toISOString() : null,
-      refresh: forceRefresh});
+      refresh: forceRefresh, includeExcluded});
     // The selector, consolidation and reports share the same set of parent inventories.
     const eligible = inventories.filter(inv => {
       if (inv.parentInventoryId || String(inv.inventoryId || inv.id || '').startsWith('REC-')) return false;
@@ -1995,9 +1995,9 @@ class MetricsService {
 
   // Monthly report: only the inventories selected for one creation month, with the same rules as the
   // dashboard's "Creados en un mes" filter so both always show the same figures.
-  async getMonthlyReport({ type = 'TODOS', center = 'TODOS', inventoryId = 'TODOS', inventoryIds = [], month } = {}) {
+  async getMonthlyReport({ type = 'TODOS', center = 'TODOS', inventoryId = 'TODOS', inventoryIds = [], month, includeExcluded = false } = {}) {
     if (!/^\d{4}-\d{2}$/.test(String(month || ''))) throw new Error('Mes inválido: use el formato AAAA-MM.');
-    const current = await this.getDashboardMetrics({ type, center, inventoryId, inventoryIds, period: 'MES_ESPECIFICO', month });
+    const current = await this.getDashboardMetrics({ type, center, inventoryId, inventoryIds, period: 'MES_ESPECIFICO', month, includeExcluded });
     return { month, type, center, inventoryId, inventoryIds, current };
   }
 
