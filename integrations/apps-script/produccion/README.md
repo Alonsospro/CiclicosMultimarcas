@@ -10,6 +10,8 @@ Para publicar: pegar el archivo completo en el proyecto de Apps Script, guardar 
 
 - **Justificación parcial.** Acepta `justifiedQuantity` con NO CUADRA: K no cambia y la diferencia de la última etapa guarda lo que queda. Justificar toda la diferencia queda como CUADRA y más que la diferencia se rechaza. Las 40 columnas no cambian.
 
+- **Reconteo directo de cíclicos.** Después de firmar el primer conteo, el encargado puede habilitar el reconteo de todos los ítems con diferencias sin crear una justificación previa. Tras firmar el reconteo, la revisión se guarda como segunda etapa aunque la primera justificación esté vacía. Para cíclicos de 44 columnas, publicar la versión nueva de `InventoryWebhookSemanales.gs` junto con la appweb.
+
 - **Fotos de justificación en Drive.** Nueva lectura `listJustificationPhotos` (también en semanales): recorre las carpetas de todas las fechas de un centro y tipo, sin escribir nada, para que "Revisar respaldos" encuentre las fotos subidas otro día. Sin esta versión, el reporte sale igual y avisa que no pudo buscar en Drive.
 
 ## Semanales (`InventoryWebhookSemanales.gs`)

@@ -15,8 +15,6 @@ const snapshotService = require('./snapshotService');
 const {needsPhoto} = require('../../public/js/justificationPhotoRule');
 
 const FORCED_MASTER_BATCH = 50;
-// First review recorded for the items sent to recount before being justified.
-const DIRECT_RECOUNT_NOTE = 'Enviado a reconteo directo desde el primer conteo para confirmar la cantidad antes de justificar.';
 const SHEET_BATCH = 50;
 
 function mergeRecountIntoParent(parentItem, recountItem) {
@@ -1588,7 +1586,7 @@ class InventoryService {
     return {success:true,sku:p.sku,status:result.corroboracion,justification:result};
   }
 
-  enableRecount({ inventoryId, user, skusToRecount }) {
+  enableRecount({ inventoryId, user, skusToRecount, direct = false }) {
     if (user.role !== 'ADMIN' && user.role !== 'ENCARGADO' && !user.isSuperadmin) {
       throw new Error('Solo un Administrador o Encargado puede habilitar el reconteo');
     }
@@ -1598,13 +1596,16 @@ class InventoryService {
 
     if (!this.canModifyInventory(inv, user)) throw new Error('Inventario fuera de su centro');
     const reviewPlan = this.getReviewPlan(inv);
-    if (!reviewPlan.canEnableRecount) throw new Error('Complete las primeras justificaciones antes de habilitar el reconteo.');
-    const itemsToRecount = reviewPlan.noCuadra.map(entry => inv.items.find(it => contract.member(it) === contract.member(entry)));
+    if (direct ? !reviewPlan.canEnableDirectRecount : !reviewPlan.canEnableRecount) {
+      throw new Error(direct ? 'El reconteo directo requiere el primer conteo firmado y diferencias pendientes.' : 'Complete las primeras justificaciones antes de habilitar el reconteo.');
+    }
+    const eligible = direct ? reviewPlan.items.filter(entry => entry.needsInitialReview) : reviewPlan.noCuadra;
+    const itemsToRecount = eligible.map(entry => inv.items.find(it => contract.member(it) === contract.member(entry)));
     if (Array.isArray(skusToRecount) && skusToRecount.length) {
       const requested = new Set(skusToRecount.map(contract.identity));
       if (itemsToRecount.some(it => !requested.has(contract.identity(it.SKU))) ||
           [...requested].some(sku => !itemsToRecount.some(it => contract.identity(it.SKU) === sku))) {
-        throw new Error('El reconteo debe incluir todos y únicamente los ítems justificados como NO CUADRA.');
+        throw new Error('El reconteo debe incluir todos y únicamente los ítems habilitados para esta etapa.');
       }
     }
 
@@ -1696,9 +1697,7 @@ class InventoryService {
     };
   }
 
-  // Recount straight after the first count to confirm the quantities before justifying them. Sheets only
-  // accepts a second justification over a first NO CUADRA, so each pending first review is recorded as
-  // NO CUADRA "sent to recount"; items already justified keep their review. Then the normal recount runs.
+  // Recount straight after the first count to confirm the quantities before justifying them.
   async enableDirectRecount({ inventoryId, user }) {
     if (user.role !== 'ADMIN' && user.role !== 'ENCARGADO' && !user.isSuperadmin) {
       throw new Error('Solo un Administrador o Encargado puede habilitar el reconteo');
@@ -1708,14 +1707,9 @@ class InventoryService {
     if (!this.canModifyInventory(inv, user)) throw new Error('Inventario fuera de su centro');
     const reviewPlan = this.getReviewPlan(inv);
     if (!reviewPlan.canEnableDirectRecount) {
-      throw new Error('El reconteo directo requiere el primer conteo firmado y al menos una primera justificación pendiente.');
+      throw new Error('El reconteo directo requiere el primer conteo firmado y diferencias pendientes.');
     }
-    for (const entry of reviewPlan.initialPending) {
-      await this.saveJustification({ inventoryId, user, itemId: entry.id, sku: entry.SKU, almacen: entry.Almacen,
-        location: entry.Ubicacion, round: 1, corroboracion: 'NO CUADRA', reasonType: 'Sin Justificación',
-        justification: DIRECT_RECOUNT_NOTE });
-    }
-    return this.enableRecount({ inventoryId, user });
+    return this.enableRecount({ inventoryId, user, direct: true });
   }
 
   // Sheets has one set of columns per review: keep in the app what a new review will replace.

@@ -548,7 +548,9 @@ function validateJustificationStage_(item,p){
     throw new Error('Justificación bloqueada: el conteo o reconteo no ha sido finalizado.');
   const fields=InventoryContract.stages[stage];
   if(!InventoryContract.has(item[fields[0]])&&!InventoryContract.has(item[fields[2]]))throw new Error('No se puede justificar sin el conteo de esta etapa.');
-  if(round===2&&String(item.Estado||'').replace(/_/g,' ').trim().toUpperCase()!=='NO CUADRA')throw new Error('El ítem no fue enviado a reconteo mediante una primera justificación NO CUADRA.');
+  if(round===2&&String(item.Estado||'').replace(/_/g,' ').trim().toUpperCase()!=='NO CUADRA'
+    && !(stage>0&&(InventoryContract.has(item[InventoryContract.stages[stage][0]])||InventoryContract.has(item[InventoryContract.stages[stage][2]]))))
+    throw new Error('El ítem no fue enviado a reconteo ni tiene un conteo de reconteo confirmado.');
   if(!String(p.comentarioJustificacion||p.justification||'').trim())throw new Error('Explique el resultado CUADRA o NO CUADRA.');
 }
 function upsertCount_(p,batch){

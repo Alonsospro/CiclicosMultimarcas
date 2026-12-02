@@ -107,6 +107,7 @@ function recountStageOf(inv, item) {
 function plan(inv, child, records = []) {
   const keys = recountKeys(inv, child);
   const finalized = isFinalized(inv);
+  const directRecountRequired = ['CICLICO', 'CICLICOS'].includes(contract.identity(inv.type));
   const countComplete = (inv.items || []).length > 0 && inv.items.every(item => hasCount(item));
   const stageOf = item => recountStageOf(inv, item);
   const hasSecondList = !!inv.recount2ItemKeys?.length;
@@ -142,7 +143,7 @@ function plan(inv, child, records = []) {
       : hasSecondList && stage === 1 ? null : (inv.countNotBefore || inv.recountEnabledAt);
     // Explanations of the first recount replaced in Sheets by those of the second one.
     const superseded = records.filter(j => j.superseded && contract.member(j) === contract.member(item));
-    const canJustify = !finalized && (reopeningJustification
+    const canJustify = !finalized && (!directRecountRequired || reopeningJustification || keys.size > 0) && (reopeningJustification
       ? reopened && ['PENDIENTE_JUSTIFICACION', 'RECONTEO_COMPLETADO'].includes(inv.status)
       : countComplete && (round === 1
         ? inv.status === 'PENDIENTE_JUSTIFICACION' && !keys.size
@@ -177,11 +178,12 @@ function plan(inv, child, records = []) {
   const closeBlockers = finalized || canClose ? [] : closeBlockersFor({inv, child, keys, members, recountRequired,
     stageOf, recountSince, childFinished, isReconteoStage, pending, initialPending, noCuadra, reopeningJustification});
   return {items: rows, keys, initialPending, noCuadra, secondNoCuadra, pending, finalized, canClose, closeBlockers,
-    canEnableRecount: !finalized && inv.status === 'PENDIENTE_JUSTIFICACION' && !keys.size
+    canEnableRecount: !directRecountRequired && !finalized && inv.status === 'PENDIENTE_JUSTIFICACION' && !keys.size
       && countComplete && !initialPending.length && noCuadra.length > 0,
     // Recount straight after the first count, before the first justifications are done.
-    canEnableDirectRecount: !finalized && inv.status === 'PENDIENTE_JUSTIFICACION' && !keys.size
-      && inv.reopenedPhase !== 'JUSTIFICACION' && countComplete && initialPending.length > 0,
+    canEnableDirectRecount: directRecountRequired && !finalized && inv.status === 'PENDIENTE_JUSTIFICACION' && !keys.size
+      && inv.reopenedPhase !== 'JUSTIFICACION' && countComplete
+      && rows.some(item => item.needsInitialReview),
     // Forcing only skips justifications: every signed quantity must already exist.
     canForceClose: !finalized && ['PENDIENTE_JUSTIFICACION', 'RECONTEO_COMPLETADO'].includes(inv.status) && countComplete && childFinished,
     canEnableRecount2: !finalized && isReconteoStage && !inv.hasRecount2 && countStage(inv) !== 2
