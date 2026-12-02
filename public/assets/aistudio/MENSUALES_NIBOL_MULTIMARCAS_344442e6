@@ -1,0 +1,28 @@
+,,,,,,,,,,
+,INFORME EJECUTIVO • CONTROL DE INVENTARIO CÍCLICO — CENTRO 1300,,,,,,,,,
+,SELECCIONAR CENTRO:,,1300, | ALMACENES: GENERAL | AUDITORÍA DE STOCK & RECONTEO,,,,,,
+,"Resumen de Gestión: La auditoría cíclica evaluó 0 ítems en el Centro 1300. La exactitud de conteo inicial fue de 0,00% (0 ítems con diferencias). Tras reconteos y justificaciones operativas, se consolidó un 0,00% de cuadre final, registrando 0 ítems con faltante definitivo por un valor de $0,00 pendientes de regularización contable.",,,,,,,,,
+,,,,,,,,,,
+,TOTAL ÍTEMS AUDITADOS,,,EXACTITUD INICIAL (IRA),,,CUADRE FINAL EFECTIVO,,,IMPACTO FALTANTES NETO
+,0,,,"0,00%",,,"0,00%",,,$0.00
+,100% muestra física auditada,,,0 ítems sin diferencia inicial,,,0 ítems conformes/justificados,,,0 ítems con faltante definitivo
+,Centro 1300 (TODOS),,,0 ítems derivados a reconteo,,,"Efectividad de conciliación: 0,0%",,,Requiere ajuste contable operativo
+,,,,,,,,,,
+,,,,,,,,,,
+,RESUMEN OPERATIVO DE CONCILIACIÓN Y DISCREPANCIAS,,,,,,,,,
+,Estado / Causa Operativa,,Ítems,% Total,Estado,Acción Realizada / Requerida,Impacto Neto ($),,,
+,Conforme Inicial (Conteo Exacto),,0,"0,0%",Cuadrado,Validado sin observaciones,$0.00,,,
+,Regularizado: Doble Ubicación / Aclarado,,0,"0,0%",Cuadrado,Reconteo físico validado,$0.00,,,
+,Regularizado: Balanceos Inter-Centro,,0,"0,0%",Cuadrado,Ingreso documentado en sistema,$0.00,,,
+,Identificado en Mal Estado / Segregación,,0,"0,0%",Segregado,Segregado para baja/garantía,$0.00,,,
+,Faltante Definitivo (No Encontrado),,0,"0,0%",Pendiente,Ajuste contable operativo,$0.00,,,
+,TOTAL AUDITADO,,0,"0,0%",100% Cobertura,0 Resueltos / 0 Ajustes,$0.00,,,
+,,,,,,,,,,
+,,,,,,,,,,
+,DETALLE DE ÍTEMS CRÍTICOS • AJUSTES OPERATIVOS POR FALTANTE CONFIRMADO,,,,,,,,,
+,SKU,Descripción del Ítem,Almacén / Ubic.,Stock Sist.,Físico Final,Dif. Final,Impacto Total ($),,,
+,-,-,-,0,0,0,$0.00,,,
+,-,-,-,0,0,0,$0.00,,,
+,-,-,-,0,0,0,$0.00,,,
+,TOTAL AJUSTES REQUERIDOS,,,0,0,0,$0.00,,,
+,Dictamen: Inventario conforme y conciliado sin faltantes pendientes para el Centro 1300.,,,,,,,,,
