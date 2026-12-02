@@ -24,9 +24,29 @@ window.MetricsReportModal = {
     if (btnDownloadPdf) {
       btnDownloadPdf.onclick = (e) => {
         e.preventDefault();
-        this.downloadPDF();
+        this.openPageSelector();
       };
     }
+
+    document.getElementById('report-page-select-all')?.addEventListener('click', () => {
+      document.querySelectorAll('[data-report-page-index]').forEach(input => { input.checked = true; });
+      this.updatePageSelectionCount();
+    });
+    document.getElementById('report-page-select-none')?.addEventListener('click', () => {
+      document.querySelectorAll('[data-report-page-index]').forEach(input => { input.checked = false; });
+      this.updatePageSelectionCount();
+    });
+    document.getElementById('report-page-selection-list')?.addEventListener('change', () => this.updatePageSelectionCount());
+    document.getElementById('btn-confirm-report-page-selection')?.addEventListener('click', () => {
+      const indexes = [...document.querySelectorAll('[data-report-page-index]:checked')]
+        .map(input => Number(input.dataset.reportPageIndex));
+      if (!indexes.length) {
+        window.Toast?.warning('Selecciona al menos una hoja para descargar el PDF.');
+        return;
+      }
+      window.ModalHelper?.close('modal-select-report-pages');
+      this.downloadPDF(indexes);
+    });
 
     // Botón de Imprimir nativo en modal
     const btnNativePrint = document.getElementById('btn-report-native-print');
@@ -260,10 +280,54 @@ window.MetricsReportModal = {
     report.paginate(container);
   },
 
-  async downloadPDF() {
+  openPageSelector() {
+    const pages = Array.from(document.getElementById('report-printable-area')?.querySelectorAll('.mr-sheet') || []);
+    const list = document.getElementById('report-page-selection-list');
+    if (!pages.length || !list || !document.getElementById('modal-select-report-pages')) {
+      this.downloadPDF();
+      return;
+    }
+    list.innerHTML = '';
+    pages.forEach((page, index) => {
+      const title = page.getAttribute('aria-label') || page.querySelector('.mr-band b')?.textContent?.trim() || `Hoja ${index + 1}`;
+      const label = document.createElement('label');
+      label.className = 'report-page-option';
+      label.style.cssText = 'display:flex; align-items:flex-start; gap:.7rem; padding:.65rem .75rem; border-bottom:1px solid var(--border-glass); cursor:pointer;';
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.checked = true;
+      checkbox.dataset.reportPageIndex = String(index);
+      checkbox.style.marginTop = '.2rem';
+      const text = document.createElement('span');
+      text.innerHTML = `<strong>Hoja ${index + 1}</strong><span style="display:block; color:var(--text-muted); font-size:.82rem;">${this.escapeHtml(title)}</span>`;
+      label.append(checkbox, text);
+      list.appendChild(label);
+    });
+    this.updatePageSelectionCount();
+    window.ModalHelper?.open('modal-select-report-pages');
+  },
+
+  escapeHtml(value) {
+    return String(value ?? '').replace(/[&<>"']/g, char => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[char]));
+  },
+
+  updatePageSelectionCount() {
+    const selected = document.querySelectorAll('[data-report-page-index]:checked').length;
+    const total = document.querySelectorAll('[data-report-page-index]').length;
+    const count = document.getElementById('report-page-selection-count');
+    const confirm = document.getElementById('btn-confirm-report-page-selection');
+    if (count) count.textContent = `${selected} de ${total} hojas seleccionadas`;
+    if (confirm) confirm.disabled = selected === 0;
+  },
+
+  async downloadPDF(selectedPageIndexes = null) {
     if (this.isExporting) return;
     const element = document.getElementById('report-printable-area');
-    const pages = Array.from(element?.querySelectorAll('.mr-sheet') || []);
+    const allPages = Array.from(element?.querySelectorAll('.mr-sheet') || []);
+    const selected = Array.isArray(selectedPageIndexes) ? new Set(selectedPageIndexes) : null;
+    const pages = allPages.filter((_, index) => !selected || selected.has(index));
     if (!pages.length) {
       window.Toast?.danger('No se encontró el contenido del informe para generar el PDF.');
       return;

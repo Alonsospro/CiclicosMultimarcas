@@ -2958,7 +2958,7 @@
           <button type="button" class="btn btn-secondary btn-sm" id="btn-report-download-xlsx" title="Descargar las tablas del informe en Excel" hidden>
             <i class="fa-solid fa-file-excel"></i> Excel
           </button>
-          <button type="button" class="btn btn-primary btn-sm" id="btn-report-download-pdf" title="Descargar este informe como archivo PDF">
+          <button type="button" class="btn btn-primary btn-sm" id="btn-report-download-pdf" title="Elegir hojas y descargar el informe PDF">
             <i class="fa-solid fa-file-pdf"></i> Descargar PDF
           </button>
           <button type="button" class="btn btn-secondary btn-sm" id="btn-report-native-print" title="Imprimir documento en impresora física o PDF de sistema">
@@ -2981,6 +2981,30 @@
           <span>Con varios centros en el filtro se genera el consolidado; con uno solo, el informe de ese centro.</span>
         </div>
         <button type="button" class="btn btn-secondary btn-sm" data-close-modal="modal-metrics-report">Cerrar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: selección de hojas para exportar el informe PDF -->
+  <div class="modal-overlay" id="modal-select-report-pages">
+    <div class="modal-container" style="max-width: 620px; width: 94%; max-height: 88vh; display:flex; flex-direction:column;">
+      <div class="modal-header">
+        <h3 class="modal-title"><i class="fa-solid fa-file-circle-check" style="color:var(--primary)"></i> Elegir hojas del PDF</h3>
+        <button type="button" class="btn-close" data-close-modal="modal-select-report-pages" aria-label="Cerrar">&times;</button>
+      </div>
+      <div class="modal-body" style="padding:1rem 1.25rem; overflow:auto;">
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:.75rem; flex-wrap:wrap; margin-bottom:.75rem;">
+          <span id="report-page-selection-count" aria-live="polite" style="font-size:.84rem; font-weight:600;">0 hojas seleccionadas</span>
+          <div style="display:flex; gap:.4rem;">
+            <button type="button" class="btn btn-secondary btn-xs" id="report-page-select-all">Seleccionar todas</button>
+            <button type="button" class="btn btn-secondary btn-xs" id="report-page-select-none">Ninguna</button>
+          </div>
+        </div>
+        <div id="report-page-selection-list" role="group" aria-label="Hojas del informe" style="max-height:58vh; overflow:auto; border:1px solid var(--border-glass); border-radius:var(--radius-sm);"></div>
+      </div>
+      <div class="modal-footer" style="display:flex; justify-content:flex-end; gap:.5rem;">
+        <button type="button" class="btn btn-secondary btn-sm" data-close-modal="modal-select-report-pages">Cancelar</button>
+        <button type="button" class="btn btn-primary btn-sm" id="btn-confirm-report-page-selection"><i class="fa-solid fa-download"></i> Descargar seleccionadas</button>
       </div>
     </div>
   </div>
@@ -3063,7 +3087,7 @@
   <script src="/js/views/historyView.js?v=lubricantes-1"></script>
 
   <script src="/js/components/managementReport.js?v=monthly-inventory-details-4"></script>
-  <script src="/js/components/metricsReportModal.js?v=reports-1"></script>
+  <script src="/js/components/metricsReportModal.js?v=report-page-selection-1"></script>
   <script src="/js/components/snapshotManagerModal.js?v=snapshot-search-1"></script>
   <script src="/js/components/counterReliabilityPanel.js?v=1.0"></script>
   <script src="/js/views/dashboardView.js?v=center-trend-1"></script>
