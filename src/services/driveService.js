@@ -165,7 +165,7 @@ class DriveService {
   async createFinalDriveFile({inventory,justifications,user,reviewNotes}) {
     const items=inventory.items.map(contract.finalItem);
     if(!items.length)throw new Error('No se puede cerrar un inventario vacío');
-    const record={inventoryId:inventory.id,type:inventory.type,center:inventory.center,
+    const record={inventoryId:inventory.id,inventoryName:inventory.name||inventory.id,type:inventory.type,center:inventory.center,
       closedBy:user.username,closedAt:new Date().toISOString(),reviewNotes:reviewNotes||'',items,
       justifications:(justifications||[]).map(j=>({...j,photoBase64:''})),totalItems:items.length};
     // A reclosure rewrites the previous final file instead of creating another one.

@@ -172,7 +172,7 @@ window.ReportsView = {
       if (description) description.textContent = `Mes ${ref} · ${type === 'TODOS' ? 'Todos los tipos' : (window.InventoryTypeLabel?.title?.(type) || type)} · ${center === 'TODOS' ? 'Todos los centros' : center}. Marca los inventarios que formarán parte del informe.`;
       list.innerHTML = options.map((inv, index) => {
         const id = String(inv.id || inv.inventoryId || '');
-        const title = inv.name || inv.inventoryName || id;
+        const title = inv.inventoryName || inv.name || id;
         const status = ['REVISADO', 'FINALIZADO', 'COMPLETO', 'CERRADO', 'ARCHIVADO'].includes(String(inv.status || '').toUpperCase()) || inv.isHistory ? 'Cerrado' : 'En curso';
         const details = [inv.center, window.InventoryTypeLabel?.title?.(inv.type) || inv.type, status].filter(Boolean).join(' · ');
         const sourceWarning = !['valid', 'not_requested'].includes(inv.sourceValidation?.status) ? ' · revisar fuente' : '';
