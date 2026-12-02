@@ -378,8 +378,10 @@ window.JustificationsView = {
     const escape = value => String(value || '').replace(/[&<>"']/g, ch => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[ch]));
     const blockers = Array.isArray(task.closeBlockers) && task.closeBlockers.length ? task.closeBlockers : ['Complete las justificaciones pendientes para continuar'];
     // Kept as a small text link: the review section already has many buttons.
-    const directRecount = task.canEnableDirectRecount ? `<button type="button" id="btn-direct-recount-${task.inventoryId}" class="btn btn-warning" onclick="window.JustificationsView.enableDirectRecount('${task.inventoryId}')" title="Habilitar el reconteo de todos los ítems con diferencia del primer conteo">Habilitar Reconteo de Diferencias</button>` : '';
-    if (task.canEnableDirectRecount) return `${directRecount}${forceClose}`;
+    const directRecount = task.canEnableDirectRecount
+      ? `<div><div class="badge badge-warning" style="display:block; white-space:normal; margin-bottom:0.5rem;">Hay ${task.items?.length || 0} diferencia(s) del conteo principal. Deben enviarse a reconteo antes de justificar.</div><button type="button" id="btn-direct-recount-${task.inventoryId}" class="btn btn-warning" onclick="window.JustificationsView.enableDirectRecount('${task.inventoryId}')" title="Enviar todas las diferencias del conteo principal al responsable del reconteo"><i class="fa-solid fa-rotate-right"></i> Enviar a Reconteo (${task.items?.length || 0})</button></div>`
+      : '';
+    if (task.canEnableDirectRecount) return directRecount;
     return `<div class="badge badge-warning" style="display:block; white-space:normal; text-align:left; line-height:1.4;"><strong>No se puede finalizar todavía:</strong>${blockers.map(b => `<br>• ${escape(b)}`).join('')}</div>${directRecount}${forceClose}`;
   },
 
@@ -501,6 +503,7 @@ window.JustificationsView = {
 
       const itemsWithDiff = (task.items || []).filter(hasItemDiscrepancy);
       const isRecountInProgress = !isFinalized && task.status === 'EN_RECONTEO';
+      const isAwaitingDirectRecount = !!task.canEnableDirectRecount;
 
       const hasRecountData = isReconteoTask || (task.items || []).some(it => it.Reconteo_Fisico !== null && it.Reconteo_Fisico !== undefined && it.Reconteo_Fisico !== '');
       const hasRec2Data = (task.items || []).some(it => (it.Reconteo_2 !== undefined && it.Reconteo_2 !== null && String(it.Reconteo_2).trim() !== '') || (it.Stock_Total_Reconteo_2 !== undefined && it.Stock_Total_Reconteo_2 !== null && String(it.Stock_Total_Reconteo_2).trim() !== ''));
@@ -642,17 +645,21 @@ window.JustificationsView = {
               <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 0.35rem;">
                 <span class="badge badge-neutral"><i class="fa-solid fa-warehouse"></i> Centro ${task.center}</span>
                 <span class="badge badge-info">${window.InventoryTypeLabel?.label(task.type) ?? task.type}</span>
-                ${isReconteoTask 
+                ${isAwaitingDirectRecount
+                  ? '<span class="badge badge-warning" style="font-weight:700;"><i class="fa-solid fa-rotate-right"></i> Diferencias del conteo principal</span>'
+                  : isReconteoTask
                   ? '<span class="badge badge-warning" style="font-weight: 700;"><i class="fa-solid fa-rotate-right"></i> Justificación de Reconteo</span>' 
                   : '<span class="badge badge-primary" style="font-weight: 600;"><i class="fa-solid fa-clipboard-list"></i> 1ª Justificación</span>'}
                 ${isFinalized 
                   ? `<span class="badge badge-success" id="card-status-badge-${task.inventoryId}"><i class="fa-solid fa-check-double"></i> Finalizado en Drive</span>` 
-                  : (isRecountInProgress 
+                      : (isRecountInProgress
                       ? `<span class="badge badge-info" id="card-status-badge-${task.inventoryId}"><i class="fa-solid fa-rotate fa-spin"></i> Reconteo en Curso</span>`
-                      : (task.pendingJustificationsCount > 0 
+                       : (isAwaitingDirectRecount
+                           ? `<span class="badge badge-warning" id="card-status-badge-${task.inventoryId}"><i class="fa-solid fa-rotate-right"></i> ${task.items?.length || 0} por enviar a reconteo</span>`
+                           : task.pendingJustificationsCount > 0
                           ? `<span class="badge badge-warning" id="card-status-badge-${task.inventoryId}"><i class="fa-solid fa-clock"></i> ${task.pendingJustificationsCount} Pendiente${task.pendingJustificationsCount > 1 ? 's' : ''}</span>`
                           : `<span class="badge badge-success" id="card-status-badge-${task.inventoryId}"><i class="fa-solid fa-check"></i> Revisión documentada</span>`))}
-                ${totalDiffItems > 0 ? `
+                ${totalDiffItems > 0 && !isAwaitingDirectRecount ? `
                   <span id="card-progress-badge-${task.inventoryId}" class="badge" style="background: rgba(99, 102, 241, 0.12); color: #818cf8; border: 1px solid rgba(99, 102, 241, 0.25); font-weight: 600;">
                     <i class="fa-solid fa-chart-pie mr-1"></i> ${justifiedCount}/${totalDiffItems} (${progressPercent}%)
                   </span>
@@ -671,7 +678,7 @@ window.JustificationsView = {
                   <strong style="color: var(--text-main); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${escapeHtml(sourceName)}</strong>
                   ${safeSourceUrl ? `<a href="${safeSourceUrl}" target="_blank" rel="noopener" style="white-space: nowrap; color: #38bdf8;">Abrir</a>` : ''}
                 </div>
-                ${totalDiffItems > 0 ? `
+                ${totalDiffItems > 0 && !isAwaitingDirectRecount ? `
                   <div style="display: flex; align-items: center; gap: 6px; width: 140px; height: 6px; background: rgba(255, 255, 255, 0.1); border-radius: 4px; overflow: hidden;" title="Progreso de justificación: ${progressPercent}%">
                     <div id="card-progress-bar-${task.inventoryId}" style="height: 100%; width: ${progressPercent}%; background: ${progressPercent === 100 ? '#10b981' : '#f59e0b'}; transition: width 0.3s ease;"></div>
                   </div>
@@ -692,6 +699,7 @@ window.JustificationsView = {
               </button>
 
               <div id="card-main-action-${task.inventoryId}" style="display: inline-flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;">
+                ${!isAwaitingDirectRecount ? `
                 <button 
                   type="button" 
                   id="btn-sync-sheet-${task.inventoryId}"
@@ -711,6 +719,7 @@ window.JustificationsView = {
                 >
                   <i class="fa-solid fa-lock-open"></i> Reabrir Inventario
                 </button>
+                ` : ''}
               ${this.reviewAction(task)}
               </div>
             </div>
@@ -749,10 +758,10 @@ window.JustificationsView = {
               </div>
             ` : `
               <div class="just-stat-box">
-                <div class="just-stat-val" style="color: ${task.pendingJustificationsCount > 0 ? 'var(--danger)' : 'var(--success)'};">
-                  ${task.pendingJustificationsCount || 0}
+                <div class="just-stat-val" style="color: ${isAwaitingDirectRecount ? 'var(--warning)' : (task.pendingJustificationsCount > 0 ? 'var(--danger)' : 'var(--success)')};">
+                  ${isAwaitingDirectRecount ? (task.items?.length || 0) : (task.pendingJustificationsCount || 0)}
                 </div>
-                <div class="just-stat-lbl">Por Justificar</div>
+                <div class="just-stat-lbl">${isAwaitingDirectRecount ? 'Por Enviar a Reconteo' : 'Por Justificar'}</div>
               </div>
               <div class="just-stat-box">
                 <div class="just-stat-val" style="color: ${totalCost > 0 ? 'var(--danger)' : 'var(--text-main)'};">
@@ -885,7 +894,7 @@ window.JustificationsView = {
                             <i class="fa-solid fa-rotate mr-1"></i> Reconteo 2
                           </th>
                         ` : ''}
-                        <th colspan="6" style="background: rgba(255, 255, 255, 0.03); text-align: left; padding: 4px 10px; border-bottom: 1px solid var(--border-color);">Justificación & Evidencia</th>
+                        <th colspan="${isAwaitingDirectRecount ? 1 : 6}" style="background: rgba(255, 255, 255, 0.03); text-align: left; padding: 4px 10px; border-bottom: 1px solid var(--border-color);">${isAwaitingDirectRecount ? 'Diferencias pendientes de reconteo' : 'Justificación & Evidencia'}</th>
                       </tr>
                     ` : ''}
                     <tr>
@@ -909,11 +918,8 @@ window.JustificationsView = {
                         <th style="background: rgba(168, 85, 247, 0.1); color: #a855f7;">Impacto Final 2 (Col. AN)</th>
                       ` : ''}
                       <th>Mal Estado</th>
-                      <th>1ª Justificación (Variante)</th>
-                      <th>Razón (Col. R)</th>
-                      <th>Comentarios (Col. S)</th>
-                      <th>Evidencia</th>
-                      <th style="text-align: center;">Acción</th>
+                      <th>${isAwaitingDirectRecount ? 'Estado de Diferencia' : '1ª Justificación (Variante)'}</th>
+                      ${!isAwaitingDirectRecount ? '<th>Razón (Col. R)</th><th>Comentarios (Col. S)</th><th>Evidencia</th><th style="text-align:center;">Acción</th>' : ''}
                     </tr>
                   </thead>
                   <tbody>
@@ -1058,7 +1064,11 @@ window.JustificationsView = {
                             ${window.InventoryContract?.isWeekly(item) ? `<div style="white-space:normal; margin-bottom:6px;"><strong>Final conciliado: ${window.InventoryContract.finalQuantity(item) ?? '-'}</strong><br><small>Físico: ${window.InventoryContract.latestPhysical(window.InventoryContract.normalize(item)) ?? '-'}</small></div>` : ''}
                             ${isPartial ? `<div style="white-space:normal; margin-bottom:6px;"><strong style="color:var(--danger);">${settled.remaining < 0 ? 'Falta realmente' : 'Sobra realmente'}: ${Math.abs(settled.remaining)}</strong><br><small>Justificado ${Math.abs(settled.justified)} de ${Math.abs(settled.difference)} · ${window.AppConfig ? window.AppConfig.formatCurrency(Math.abs(settled.remaining) * Number(item.Costo_Unitario || 0)) : `Bs. ${(Math.abs(settled.remaining) * Number(item.Costo_Unitario || 0)).toFixed(2)}`}</small></div>` : ''}
                             <div style="display: flex; flex-direction: column; gap: 4px;">
-                              ${isCuadra ? `
+                              ${isAwaitingDirectRecount ? `
+                                <span class="badge badge-warning" style="font-weight:800; font-size:0.76rem;">
+                                  <i class="fa-solid fa-rotate-right"></i> Diferencia · enviar a reconteo
+                                </span>
+                              ` : isCuadra ? `
                                 <span class="badge badge-success" style="font-weight: 800; font-size: 0.76rem;">
                                   <i class="fa-solid fa-check"></i> Cuadra (Aprobado)
                                 </span>
@@ -1087,6 +1097,7 @@ window.JustificationsView = {
                               ` : ''}
                             </div>
                           </td>
+                          ${!isAwaitingDirectRecount ? `
                           <td class="cell-razon">
                             <span style="font-size: 0.82rem; font-weight: 600; color: ${isJustified || isCuadra ? 'var(--text-main)' : 'var(--text-dim)'};">
                               ${razonVal}
@@ -1116,6 +1127,7 @@ window.JustificationsView = {
                               `}
                             </div>
                           </td>
+                          ` : ''}
                         </tr>
                       `;
                     }).join('');
@@ -2170,7 +2182,7 @@ window.JustificationsView = {
     const task = this.tasks.find(t => t.inventoryId === inventoryId);
     if (!task) return;
     const pending = (task.items || []).filter(it => it.needsInitialReview).length;
-    if (!confirm(`¿Habilitar el reconteo de diferencias?\n\nSe enviarán ${pending} ítem(s) con diferencia del primer conteo al auxiliar/contador asignado. No se registrará una justificación antes del reconteo.`)) {
+    if (!confirm(`¿Enviar a reconteo las ${pending} diferencia(s) del conteo principal?\n\nSe asignarán al auxiliar/contador responsable. No se pedirá justificación antes del reconteo.`)) {
       return;
     }
     const button = document.getElementById(`btn-direct-recount-${inventoryId}`);

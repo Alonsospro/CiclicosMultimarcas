@@ -107,7 +107,8 @@ function recountStageOf(inv, item) {
 function plan(inv, child, records = []) {
   const keys = recountKeys(inv, child);
   const finalized = isFinalized(inv);
-  const directRecountRequired = ['CICLICO', 'CICLICOS'].includes(contract.identity(inv.type));
+  // Every signed primary count sends discrepancies to recount before review/justification.
+  const directRecountRequired = true;
   const countComplete = (inv.items || []).length > 0 && inv.items.every(item => hasCount(item));
   const stageOf = item => recountStageOf(inv, item);
   const hasSecondList = !!inv.recount2ItemKeys?.length;
@@ -171,7 +172,9 @@ function plan(inv, child, records = []) {
   const noCuadra = rows.filter(item => review(item, 1, records, inv.firstReviewNotBefore).corroboracion === 'NO CUADRA');
   const pending = rows.filter(item => !item.reviewComplete);
   const secondNoCuadra = rows.filter(item => keys.has(contract.member(item)) && item.reviewComplete && item.reviewStatus === 'NO CUADRA');
-  const canClose =!finalized && ['PENDIENTE_JUSTIFICACION', 'RECONTEO_COMPLETADO'].includes(inv.status)
+  const mustEnableDirectRecount = !finalized && inv.status === 'PENDIENTE_JUSTIFICACION' && !keys.size
+    && inv.reopenedPhase !== 'JUSTIFICACION' && countComplete && rows.some(item => item.needsInitialReview);
+  const canClose = !mustEnableDirectRecount && !finalized && ['PENDIENTE_JUSTIFICACION', 'RECONTEO_COMPLETADO'].includes(inv.status)
     && countComplete && recountComplete && !pending.length
     // NO CUADRA at the first review may close without a recount: those differences are settled with administration.
     && (reopeningJustification || isReconteoStage || !initialPending.length);
@@ -181,11 +184,9 @@ function plan(inv, child, records = []) {
     canEnableRecount: !directRecountRequired && !finalized && inv.status === 'PENDIENTE_JUSTIFICACION' && !keys.size
       && countComplete && !initialPending.length && noCuadra.length > 0,
     // Recount straight after the first count, before the first justifications are done.
-    canEnableDirectRecount: directRecountRequired && !finalized && inv.status === 'PENDIENTE_JUSTIFICACION' && !keys.size
-      && inv.reopenedPhase !== 'JUSTIFICACION' && countComplete
-      && rows.some(item => item.needsInitialReview),
+    canEnableDirectRecount: directRecountRequired && mustEnableDirectRecount,
     // Forcing only skips justifications: every signed quantity must already exist.
-    canForceClose: !finalized && ['PENDIENTE_JUSTIFICACION', 'RECONTEO_COMPLETADO'].includes(inv.status) && countComplete && childFinished,
+    canForceClose: !finalized && !mustEnableDirectRecount && ['PENDIENTE_JUSTIFICACION', 'RECONTEO_COMPLETADO'].includes(inv.status) && countComplete && childFinished,
     canEnableRecount2: !finalized && isReconteoStage && !inv.hasRecount2 && countStage(inv) !== 2
       && countComplete && recountComplete && !pending.length && secondNoCuadra.length > 0};
 }
