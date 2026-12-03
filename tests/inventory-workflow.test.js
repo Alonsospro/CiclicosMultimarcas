@@ -21,7 +21,23 @@ const LEGACY_40 = 'GENERAL';
 const counted = (sku = 'A', warehouse = 'R001') => contract.normalize({id:sku+warehouse, SKU:sku, Almacen:warehouse,
   Ubicacion:'LOC', Stock_Sistema:10, Costo_Unitario:5, Stock_Buen_Estado:8, Mal_estado:0, Fecha_Ultimo_Conteo:old});
 
-function fixture({countSheetSync='inmediato'}={}) {
+// Second reviews arrive without a first one, which the deployed 44-column scripts accept.
+const productionStage = (() => {
+  const script = fs.readFileSync(path.join(root,'integrations/apps-script/produccion/InventoryWebhookSemanales.gs'),'utf8');
+  return script.slice(script.indexOf('function validateJustificationStage_'),script.indexOf('function upsertCount_'));
+})();
+
+// Every type recounts its differences before justifying them: send them, count them again and sign.
+async function recount({service}, inventoryId, quantity = 8) {
+  const rec = (await service.enableDirectRecount({inventoryId,user})).recountInventory;
+  for (const item of rec.items) await service.updateCount({inventoryId:rec.id,itemId:item.id,
+    stockFisico:typeof quantity === 'function' ? quantity(item) : quantity,malEstado:0,user});
+  await service.assertSheetCountsSent(rec.id);
+  service.submitInventoryForReview({inventoryId:rec.id,user});
+  return rec;
+}
+
+function fixture({countSheetSync='inmediato', deployedStage=true}={}) {
   const files = new Map(), sheets = new Map(), gasCalls = [], closures = [], batches = [];
   const failures = {drive:false, batch:null};
   let held = null;
@@ -34,6 +50,9 @@ function fixture({countSheetSync='inmediato'}={}) {
   };
   const gasContext = vm.createContext({console});
   vm.runInContext(fs.readFileSync(path.join(root,'integrations/apps-script/InventoryWebhook.gs'),'utf8'),gasContext);
+  if (deployedStage) vm.runInContext(productionStage,gasContext);
+  // The real script reads every column of a row, so its first-review column comes back even when empty.
+  const sheetRow = item => item && {Estado:'',...item};
   const gas = {
     saveJustificationToGAS:async(type,p)=>{
       const item=sheets.get(contract.member(p));
@@ -52,14 +71,14 @@ function fixture({countSheetSync='inmediato'}={}) {
           if(failures.batch===update.sku)throw new Error('Ítem no encontrado');
           const item=sheets.get(contract.member(update));
           if(update.action==='saveJustification')gasContext.validateJustificationStage_(item,update);
-          sheets.set(contract.member(update),contract.update(item,update));
+          sheets.set(contract.member(update),contract.update(sheetRow(item),update));
         }catch(error){failedItems.push({index,sku:update.sku,error:error.message});}
       });
       if(failedItems.length)throw Object.assign(new Error('Lote incompleto'),{result:{success:false,failedItems}});
       return {success:true};
     },
     upsertCountToGAS:async(type,p)=>{
-      const updated=contract.update(sheets.get(contract.member(p)),p);
+      const updated=contract.update(sheetRow(sheets.get(contract.member(p))),p);
       sheets.set(contract.member(p),updated); gasCalls.push(p); return {item:updated};
     }
   };
@@ -120,8 +139,7 @@ test('weekly recount keeps both stage authors and pending verification until sig
   put({id:'WEEK',type:'SEMANAL',center:'1120',name:'Semanal',status:'EN_PROGRESO',items:[item]});
   await service.updateCount({inventoryId:'WEEK',itemId:item.id,stockFisico:8,malEstado:0,user});
   service.submitInventoryForReview({inventoryId:'WEEK',user});
-  await save('WEEK',item,'NO CUADRA');
-  const child = service.enableRecount({inventoryId:'WEEK',user}).recountInventory;
+  const child = (await service.enableDirectRecount({inventoryId:'WEEK',user})).recountInventory;
   await service.updateCount({inventoryId:child.id,itemId:child.items[0].id,stockFisico:10,malEstado:0,user:{...user,username:'second-counter'}});
   assert.equal(service.getPhysicalReviews('WEEK',user).rows[0].ready,false);
   service.submitInventoryForReview({inventoryId:child.id,user});
@@ -134,28 +152,30 @@ test('weekly recount keeps both stage authors and pending verification until sig
   assert.equal(service.getInventoryRaw(child.id).items[0].counterEvidence.verifications.length,1);
 });
 
-test('weekly CUADRA without recount can close with L reconciled, K/M preserved and physical reliability unchanged', async () => {
-  const {service,put,save,gasCalls,closures}=fixture();
+test('weekly CUADRA after the recount closes with the final quantity reconciled, K/M preserved and physical reliability unchanged', async () => {
+  const f=fixture(),{service,put,save,gasCalls,closures}=f;
   const item={...counted(),Schema_Version:contract.weeklyVersion};
   put({id:'WEEK-COMP',type:'SEMANALES',center:'1120',name:'Semanal',status:'EN_PROGRESO',items:[item]});
   await service.updateCount({inventoryId:'WEEK-COMP',itemId:item.id,stockFisico:8,malEstado:0,user});
   service.submitInventoryForReview({inventoryId:'WEEK-COMP',user});
+  await recount(f,'WEEK-COMP',8);
   const signedBefore=JSON.stringify(service.getInventoryRaw('WEEK-COMP').items[0].counterEvidence.signed);
   const calls=gasCalls.length;
-  await assert.rejects(save('WEEK-COMP',item,'CUADRA',1,'Cantidad equivocada.',3),/debe ser 2/);
+  await assert.rejects(save('WEEK-COMP',item,'CUADRA',2,'Cantidad equivocada.',3),/debe ser 2/);
   assert.equal(gasCalls.length,calls);
   // CUADRA compensates automatically; no quantity has to be typed.
-  await save('WEEK-COMP',item,'CUADRA',1,'Dos unidades compensadas con documento.');
+  await save('WEEK-COMP',item,'CUADRA',2,'Dos unidades compensadas con documento.');
   const stored=service.getInventoryRaw('WEEK-COMP');
   assert.equal(stored.items[0].Stock_Sistema,10);
   assert.equal(stored.items[0].Stock_Total,8);
+  assert.equal(stored.items[0].Stock_Total_Reconteo,8);
   assert.equal(stored.items[0].Cantidad_Fisica_Final,10);
   assert.equal(service.getReviewPlan(stored).canClose,true);
   assert.equal(JSON.stringify(stored.items[0].counterEvidence.signed),signedBefore);
   assert.equal(reliability.summarize([stored]).verified,0);
   await service.finishReviewAndClose({inventoryId:'WEEK-COMP',user});
   assert.equal(closures.length,1);
-  assert.equal(closures[0].inventory.items[0].Cantidad_Justificada_1,2);
+  assert.equal(closures[0].inventory.items[0].Cantidad_Justificada_2,2);
 });
 
 test('a weekly photo-only update preserves physical quantities, date and signed evidence',async()=>{
@@ -180,8 +200,7 @@ for (const quantity of [9,10,11]) {
     put({id:'WEEK-REC',type:'SEMANALES',center:'1120',name:'Semanal',status:'EN_PROGRESO',items:[item]});
     await service.updateCount({inventoryId:'WEEK-REC',itemId:item.id,stockFisico:8,malEstado:0,user});
     service.submitInventoryForReview({inventoryId:'WEEK-REC',user});
-    await save('WEEK-REC',item,'NO CUADRA');
-    const child=service.enableRecount({inventoryId:'WEEK-REC',user}).recountInventory;
+    const child=(await service.enableDirectRecount({inventoryId:'WEEK-REC',user})).recountInventory;
     await service.updateCount({inventoryId:child.id,itemId:child.items[0].id,stockFisico:quantity,malEstado:0,user});
     service.submitInventoryForReview({inventoryId:child.id,user});
     await assert.rejects(service.finishReviewAndClose({inventoryId:'WEEK-REC',user}),/No se puede cerrar/);
@@ -208,26 +227,29 @@ for (const [label,schema] of [['cyclic',{}],['weekly',{Schema_Version:contract.w
     return item;
   };
 
-  test(`${label}: 6 of 7 justified stays NO CUADRA, goes through recount and closes with 1 really missing`,async()=>{
+  const startRecounted=async(f,id)=>{const item=await start(f,id);const rec=await recount(f,id,3);return {item,rec};};
+
+  test(`${label}: 6 of 7 justified stays NO CUADRA, goes through a second recount and closes with 1 really missing`,async()=>{
     const f=fixture(),{service,save,closures,gasCalls}=f;
-    const item=await start(f,'PART');
+    const {item,rec}=await startRecounted(f,'PART');
     const calls=gasCalls.length;
-    await assert.rejects(save('PART',item,'NO CUADRA',1,'Más de lo contado.',8),/no puede superar la diferencia de 7/);
+    await assert.rejects(save('PART',item,'NO CUADRA',2,'Más de lo contado.',8),/no puede superar la diferencia de 7/);
     assert.equal(gasCalls.length,calls,'A rejected quantity never reaches Sheets');
-    const first=await save('PART',item,'NO CUADRA',1,'Seis con guía de remisión.',6);
+    const first=await save('PART',item,'NO CUADRA',2,'Seis con guía de remisión.',6);
     assert.equal(first.justifiedQuantity,6);
     assert.equal(first.corroboracion,'NO CUADRA');
     assert.equal(first.sheetWarning,null);
     assert.equal(gasCalls.at(-1).justifiedQuantity,6);
     assert.equal(contract.differenceDetail(service.getInventoryRaw('PART').items[0]).remaining,-1);
     assert.equal(first.reviewItem.reviewComplete,true);
-    assert.equal(first.reviewState.canClose,true,'NO CUADRA may close without a recount');
-    assert.equal(first.reviewState.canEnableRecount,true,'The recount stays available');
+    assert.equal(first.reviewState.canClose,true,'NO CUADRA may close without a second recount');
+    assert.equal(first.reviewState.canEnableRecount2,true,'The second recount stays available');
 
-    const child=service.enableRecount({inventoryId:'PART',user}).recountInventory;
-    await service.updateCount({inventoryId:child.id,itemId:child.items[0].id,stockFisico:3,malEstado:0,user});
-    service.submitInventoryForReview({inventoryId:child.id,user});
-    assert.equal(contract.differenceDetail(service.getInventoryRaw('PART').items[0]).remaining,-7,'The recount replaces the earlier justification');
+    service.enableSecondRecount({inventoryId:'PART',user});
+    const recItem=service.getInventoryRaw(rec.id).items[0];
+    await service.updateCount({inventoryId:rec.id,itemId:recItem.id,stockFisico:3,malEstado:0,user});
+    service.submitInventoryForReview({inventoryId:rec.id,user});
+    assert.equal(contract.differenceDetail(service.getInventoryRaw('PART').items[0]).remaining,-7,'The new count replaces the earlier justification');
     await assert.rejects(service.finishReviewAndClose({inventoryId:'PART',user}),/No se puede cerrar/);
 
     await save('PART',item,'NO CUADRA',2,'Se confirman seis con guía de remisión.',6);
@@ -237,20 +259,21 @@ for (const [label,schema] of [['cyclic',{}],['weekly',{Schema_Version:contract.w
     assert.equal(closed.Estado_Justificacion_2,'NO CUADRA');
     assert.equal(closed.Stock_Total,3);
     assert.equal(closed.Stock_Total_Reconteo,3);
+    assert.equal(closed.Stock_Total_Reconteo_2,3);
     assert.equal(closed.Diferencia,-7,'The first count keeps what was counted');
     assert.equal(contract.differenceDetail(closed).remaining,-1);
     assert.equal(contract.differenceDetail(closed).remaining*closed.Costo_Unitario,-5);
-    if(label==='cyclic'){assert.equal(closed.Diferencia_Final,-1);assert.equal(closed.Costo_Diferencia_Final,-5);}
+    if(label==='cyclic'){assert.equal(closed.Diferencia_Final_2,-1);assert.equal(closed.Costo_Diferencia_Final_2,-5);}
     else{assert.equal(closed.Cantidad_Justificada_2,6);assert.equal(closed.Cantidad_Fisica_Final,9);}
   });
 
   test(`${label}: justifying the whole difference from NO CUADRA records CUADRA, and zero keeps all of it`,async()=>{
     const f=fixture(),{service,save,gasCalls}=f;
-    const item=await start(f,'WHOLE');
-    const zero=await save('WHOLE',item,'NO CUADRA',1,'Sin respaldo.',0);
+    const {item}=await startRecounted(f,'WHOLE');
+    const zero=await save('WHOLE',item,'NO CUADRA',2,'Sin respaldo.',0);
     assert.equal(zero.corroboracion,'NO CUADRA');
     assert.equal(contract.differenceDetail(service.getInventoryRaw('WHOLE').items[0]).remaining,-7);
-    const whole=await save('WHOLE',item,'NO CUADRA',1,'Todo con respaldo.',7);
+    const whole=await save('WHOLE',item,'NO CUADRA',2,'Todo con respaldo.',7);
     assert.equal(whole.corroboracion,'CUADRA');
     assert.equal(whole.isCuadra,true);
     assert.equal(gasCalls.at(-1).corroboracion,'CUADRA');
@@ -260,9 +283,9 @@ for (const [label,schema] of [['cyclic',{}],['weekly',{Schema_Version:contract.w
 
   test(`${label}: a script that ignores the quantity does not lose the partial result in the app`,async()=>{
     const f=fixture(),{service,save,gas,sheets}=f;
-    const item=await start(f,'OLD');
+    const {item}=await startRecounted(f,'OLD');
     gas.saveJustificationToGAS=async(_type,p)=>({item:contract.update(sheets.get(contract.member(p)),{...p,justifiedQuantity:undefined})});
-    const saved=await save('OLD',item,'NO CUADRA',1,'Seis con guía de remisión.',6);
+    const saved=await save('OLD',item,'NO CUADRA',2,'Seis con guía de remisión.',6);
     assert.match(saved.sheetWarning,/publique la nueva versión del Apps Script/);
     assert.equal(contract.differenceDetail(service.getInventoryRaw('OLD').items[0]).remaining,-1);
   });
@@ -276,26 +299,32 @@ test('counting inventories are absent from review and direct justification calls
   assert.equal(gasCalls.length,0);
 });
 
-test('a first decision or a photo cannot be used as a second justification before recount',async()=>{
-  const {service,put,save,gasCalls}=fixture(),item=counted();
-  put({id:'INV',status:'PENDIENTE_JUSTIFICACION',center:'1120',items:[item]});
-  await save('INV',item,'NO CUADRA');
+test('no justification of either round is accepted before the differences are recounted',async()=>{
+  const f=fixture(),{service,put,save,gasCalls}=f,item=counted();
+  put({id:'INV',name:'Example',status:'PENDIENTE_JUSTIFICACION',center:'1120',items:[item]});
+  await assert.rejects(save('INV',item,'NO CUADRA'),/no está habilitada/);
   await assert.rejects(save('INV',item,'CUADRA',2),/no está habilitada/);
-  await assert.rejects(save('INV',item,'CUADRA',1,'  '),/obligatorio explicar/);
-  assert.equal(gasCalls.length,1);
-  assert.equal(service.getPendingJustifications(user)[0].items[0].justificationRound,1);
+  assert.equal(gasCalls.length,0);
+  const waiting=service.getPendingJustifications(user)[0];
+  assert.deepEqual([waiting.canEnableDirectRecount,waiting.canEnableRecount,waiting.canClose,waiting.canForceClose],[true,false,false,false]);
+  assert.equal(waiting.items[0].canJustify,false);
+  await recount(f,'INV');
+  const calls=gasCalls.length;
+  await assert.rejects(save('INV',item,'CUADRA',1),/no está habilitada/);
+  await assert.rejects(save('INV',item,'CUADRA',2,'  '),/obligatorio explicar/);
+  assert.equal(gasCalls.length,calls);
+  assert.equal(service.getPendingJustifications(user)[0].items[0].justificationRound,2);
 });
 
-test('recount selects exactly NO CUADRA members with complete first explanations, even with repeated SKUs',async()=>{
-  const {service,put,save}=fixture(),a=counted('SKU','A'),b=counted('SKU','B');
-  put({id:'INV',name:'Example',status:'PENDIENTE_JUSTIFICACION',center:'1120',items:[a,b]});
-  assert.throws(()=>service.enableRecount({inventoryId:'INV',user,skusToRecount:['SKU']}),/Complete las primeras/);
-  await save('INV',a,'CUADRA'); await save('INV',b,'NO CUADRA');
-  assert.throws(()=>service.enableRecount({inventoryId:'INV',user,skusToRecount:['OTHER']}),/únicamente/);
-  const result=service.enableRecount({inventoryId:'INV',user});
-  assert.equal(result.itemsCount,1);assert.equal(result.recountInventory.items[0].Almacen,'B');
-  assert.equal(workflow.hasCount(result.recountInventory.items[0],1),false);
+test('direct recount selects exactly the items with a difference, even with repeated SKUs',async()=>{
+  const {service,put}=fixture(),a=counted('SKU','A'),b=counted('SKU','B');
+  const balanced={...counted('SKU','C'),Stock_Fisico:10,Stock_Buen_Estado:10,Stock_Total:10};
+  put({id:'INV',name:'Example',status:'PENDIENTE_JUSTIFICACION',center:'1120',items:[a,b,balanced]});
   assert.throws(()=>service.enableRecount({inventoryId:'INV',user}),/Complete las primeras/);
+  const result=await service.enableDirectRecount({inventoryId:'INV',user});
+  assert.equal(result.itemsCount,2);assert.equal(result.recountInventory.items.map(item=>item.Almacen).join(),'A,B');
+  assert.ok(result.recountInventory.items.every(item=>!workflow.hasCount(item,1)));
+  await assert.rejects(service.enableDirectRecount({inventoryId:'INV',user}),/reconteo directo requiere/);
   assert.throws(()=>service.submitInventoryForReview({inventoryId:result.recountInventoryId,user}),/pendientes/);
   const task=service.getPendingJustifications(user)[0];
   assert.equal(task.status,'EN_RECONTEO'); assert.equal(task.items.length,2);
@@ -307,10 +336,9 @@ for (const [finalDecision,quantity] of [['CUADRA',10],['NO CUADRA',10],['NO CUAD
     const {service,put,save,closures}=fixture(),a=counted('A'),b=counted('B');
     put({id:'INV',type:LEGACY_40,name:'Example',status:'EN_PROGRESO',center:'1120',items:[a,b]});
     service.submitInventoryForReview({inventoryId:'INV',user});
-    await save('INV',a,'CUADRA'); await save('INV',b,'NO CUADRA');
-    const rec=service.enableRecount({inventoryId:'INV',user}).recountInventory;
+    const rec=(await service.enableDirectRecount({inventoryId:'INV',user})).recountInventory;
     await assert.rejects(service.finishReviewAndClose({inventoryId:'INV',user}),/No se puede cerrar/);
-    await service.updateCount({inventoryId:rec.id,itemId:rec.items[0].id,stockFisico:quantity,malEstado:0,user});
+    for(const item of rec.items)await service.updateCount({inventoryId:rec.id,itemId:item.id,stockFisico:item.SKU==='B'?quantity:10,malEstado:0,user});
     await assert.rejects(save('INV',b,'CUADRA',2),/no está habilitada/);
     service.submitInventoryForReview({inventoryId:rec.id,user});
     const before=service.getPendingJustifications(user)[0];
@@ -318,19 +346,20 @@ for (const [finalDecision,quantity] of [['CUADRA',10],['NO CUADRA',10],['NO CUAD
     const recounted=before.items.find(item=>item.SKU==='B');
     assert.equal(recounted.Diferencia_Final,quantity-10);assert.equal(recounted.reviewComplete,false);
     assert.equal(recounted.canJustify,true);assert.equal(before.canClose,false);
-    assert.equal(before.items.find(item=>item.SKU==='A').canJustify,false);
+    await save('INV',a,'CUADRA',2,'El reconteo confirmó la cantidad del sistema.');
     await assert.rejects(service.finishReviewAndClose({inventoryId:'INV',user}),/No se puede cerrar/);
     assert.equal(closures.length,0);
     await save('INV',b,finalDecision,2,'Se repitió el conteo y se documenta el resultado final.');
     const after=service.getPendingJustifications(user)[0];
     assert.equal(after.items.length,2); assert.equal(after.pendingJustificationsCount,0);assert.equal(after.canClose,true);
-    assert.equal(after.items.find(item=>item.SKU==='B').justificationHistory.length,2);
+    assert.equal(after.items.find(item=>item.SKU==='B').justificationHistory.length,1);
     assert.equal(after.items.find(item=>item.SKU==='B').reviewStatus,finalDecision);
     await service.finishReviewAndClose({inventoryId:'INV',user});
-    assert.equal(closures.length,1);assert.equal(closures[0].justifications.length,3);
-    assert.equal(closures[0].inventory.items.find(item=>item.SKU==='B').Estado,'NO CUADRA');
-    assert.equal(closures[0].inventory.items.find(item=>item.SKU==='B').Estado_Justificacion_2,finalDecision);
-    assert.equal(closures[0].inventory.items.find(item=>item.SKU==='B').Diferencia_Final,quantity-10);
+    assert.equal(closures.length,1);assert.equal(closures[0].justifications.length,2);
+    const closed=closures[0].inventory.items.find(item=>item.SKU==='B');
+    assert.ok(!closed.Comentario_Justificacion,'No first explanation is made up');
+    assert.equal(closed.Estado_Justificacion_2,finalDecision);
+    assert.equal(closed.Diferencia_Final,quantity-10);
     await assert.rejects(save('INV',b,'CUADRA',2),/no está habilitada/);
   });
 }
@@ -338,8 +367,7 @@ for (const [finalDecision,quantity] of [['CUADRA',10],['NO CUADRA',10],['NO CUAD
 test('reopening justification cannot skip an unsigned recount and changed counts require a fresh explanation',async()=>{
   const {service,put,save}=fixture(),item=counted();
   put({id:'INV',name:'Example',status:'PENDIENTE_JUSTIFICACION',center:'1120',items:[item]});
-  await save('INV',item,'NO CUADRA');
-  const rec=service.enableRecount({inventoryId:'INV',user}).recountInventory;
+  const rec=(await service.enableDirectRecount({inventoryId:'INV',user})).recountInventory;
   await assert.rejects(service.reopenInventory({inventoryId:'INV',user,targetPhase:'JUSTIFICACION',syncFromGAS:false}),/firmar/);
   await assert.rejects(service.reopenInventory({inventoryId:'INV',user,targetPhase:'1ER_CONTEO',syncFromGAS:false}),/conserva como historial/);
   await service.updateCount({inventoryId:rec.id,itemId:rec.items[0].id,stockFisico:10,malEstado:0,user});
@@ -383,13 +411,21 @@ test('old comments and CUADRA alone do not complete a fresh or a second review',
 });
 
 test('Apps Script rejects missing state context, unfinished recounts and a second review without recount data',()=>{
-  const {gasContext}=fixture(),item={...counted(),Estado:'NO CUADRA'};
+  const {gasContext}=fixture({deployedStage:false}),item={...counted(),Estado:'NO CUADRA'};
   const payload={round:2,comentarioJustificacion:'Explanation',workflow:{version:1,round:2,countStage:1,status:'RECONTEO_COMPLETADO'}};
   assert.throws(()=>gasContext.validateJustificationStage_(item,{...payload,workflow:null}),/contexto/);
   assert.throws(()=>gasContext.validateJustificationStage_(item,{...payload,workflow:{...payload.workflow,status:'EN_RECONTEO'}}),/bloqueada/);
   assert.throws(()=>gasContext.validateJustificationStage_(item,payload),/sin el conteo/);
   assert.doesNotThrow(()=>gasContext.validateJustificationStage_({...item,Reconteo:0},payload));
   assert.throws(()=>gasContext.validateJustificationStage_({...item,Reconteo:0,Estado:'CUADRA'},payload),/NO CUADRA/);
+});
+
+test('the deployed script accepts a second review without a first one only after a confirmed recount',()=>{
+  const {gasContext}=fixture(),item={...counted(),Estado:''};
+  const payload={round:2,comentarioJustificacion:'Explanation',workflow:{version:1,round:2,countStage:1,status:'RECONTEO_COMPLETADO'}};
+  assert.throws(()=>gasContext.validateJustificationStage_(item,payload),/sin el conteo/);
+  assert.doesNotThrow(()=>gasContext.validateJustificationStage_({...item,Reconteo:0},payload));
+  assert.throws(()=>gasContext.validateJustificationStage_({...item,Reconteo:0},{...payload,workflow:{...payload.workflow,countStage:0}}),/bloqueada/);
 });
 
 function browser() {
@@ -423,12 +459,13 @@ test('justifications list the newest inventory first and the oldest last',()=>{
 });
 
 test('the server refuses a reason that needs a photo until it comes with one',async()=>{
-  const {service,put}=fixture();
+  const f=fixture(),{service,put}=f;
   const item={...counted('A'),Stock_Fisico:null,Stock_Buen_Estado:null,Stock_Total:null};
   put({id:'REVIEW',type:LEGACY_40,name:'Example',status:'EN_PROGRESO',center:'1120',items:[item]});
   await service.updateCount({inventoryId:'REVIEW',itemId:item.id,stockFisico:7,malEstado:0,user:countUser});
   service.submitInventoryForReview({inventoryId:'REVIEW',user});
-  const review={inventoryId:'REVIEW',sku:item.SKU,itemId:item.id,almacen:item.Almacen,location:item.Ubicacion,round:1,
+  await recount(f,'REVIEW',7);
+  const review={inventoryId:'REVIEW',sku:item.SKU,itemId:item.id,almacen:item.Almacen,location:item.Ubicacion,round:2,
     corroboracion:'CUADRA',justification:'Venta registrada',reasonType:'Venta del repuesto',user};
   await assert.rejects(service.saveJustification(review),/requiere foto/);
   await assert.rejects(service.saveJustification({...review,reasonType:undefined}),/requiere foto/);
@@ -504,8 +541,7 @@ async function throughFirstRecountReview(context, secondDecisions) {
   const {service,put,save}=context,items=Object.keys(secondDecisions).map(sku=>counted(sku));
   put({id:'INV',type:LEGACY_40,name:'Example',status:'EN_PROGRESO',center:'1120',items});
   service.submitInventoryForReview({inventoryId:'INV',user});
-  for(const item of items)await save('INV',item,'NO CUADRA');
-  const rec=service.enableRecount({inventoryId:'INV',user}).recountInventory;
+  const rec=(await service.enableDirectRecount({inventoryId:'INV',user})).recountInventory;
   for(const entry of rec.items)await service.updateCount({inventoryId:rec.id,itemId:entry.id,stockFisico:9,malEstado:0,user});
   service.submitInventoryForReview({inventoryId:rec.id,user});
   for(const item of items)await save('INV',item,secondDecisions[item.SKU],2,'Explicación del primer reconteo.');
@@ -561,16 +597,16 @@ test('second recount covers only NO CUADRA items and requires a new review that 
   assert.equal(signed.pendingJustificationsCount,1);
   const [reviewedA,pendingB]=['A','B'].map(sku=>signed.items.find(item=>item.SKU===sku));
   assert.equal(reviewedA.reviewComplete,true);assert.equal(pendingB.reviewComplete,false);assert.equal(pendingB.canJustify,true);
-  assert.equal(pendingB.justificationHistory.length,2);
+  assert.equal(pendingB.justificationHistory.length,1);
   assert.ok(signed.closeBlockers.some(blocker=>/justificación\(es\) pendiente\(s\): B/.test(blocker)));
 
   await save('INV',b,'NO CUADRA',2,'Explicación del segundo reconteo.');
   const reviewed=service.getPendingJustifications(user)[0];
   assert.equal(reviewed.canClose,true);assert.equal(reviewed.canEnableRecount2,false);
   const history=reviewed.items.find(item=>item.SKU==='B').justificationHistory;
-  assert.deepEqual(history.map(entry=>[entry.round,!!entry.superseded]),[[1,false],[2,true],[2,false]]);
-  assert.equal(history[1].justification,'Explicación del primer reconteo.');
-  assert.equal(history[2].justification,'Explicación del segundo reconteo.');
+  assert.deepEqual(history.map(entry=>[entry.round,!!entry.superseded]),[[2,true],[2,false]]);
+  assert.equal(history[0].justification,'Explicación del primer reconteo.');
+  assert.equal(history[1].justification,'Explicación del segundo reconteo.');
 
   await service.finishReviewAndClose({inventoryId:'INV',user});
   const closed=closures[0].inventory.items.find(item=>item.SKU==='B');
@@ -622,8 +658,7 @@ test('weekly second recount compensates against its own physical count',async()=
   put({id:'WEEK',type:'SEMANAL',center:'1120',name:'Semanal',status:'EN_PROGRESO',items:[item]});
   await service.updateCount({inventoryId:'WEEK',itemId:item.id,stockFisico:8,malEstado:0,user});
   service.submitInventoryForReview({inventoryId:'WEEK',user});
-  await save('WEEK',item,'NO CUADRA');
-  const child=service.enableRecount({inventoryId:'WEEK',user}).recountInventory;
+  const child=(await service.enableDirectRecount({inventoryId:'WEEK',user})).recountInventory;
   await service.updateCount({inventoryId:child.id,itemId:child.items[0].id,stockFisico:9,malEstado:0,user});
   service.submitInventoryForReview({inventoryId:child.id,user});
   await save('WEEK',item,'NO CUADRA',2);
@@ -641,9 +676,10 @@ test('weekly second recount compensates against its own physical count',async()=
 });
 
 test('forced close records missing justifications in the final file and keeps the differences',async()=>{
-  const {service,put,save,closures,sheets,batches}=fixture(),a=counted('A'),b=counted('B'),c=counted('C');
+  const f=fixture(),{service,put,save,closures,sheets,batches}=f,a=counted('A'),b=counted('B'),c=counted('C');
   put({id:'INV',type:LEGACY_40,name:'Example',status:'PENDIENTE_JUSTIFICACION',center:'1120',items:[a,b,c]});
-  await save('INV',a,'CUADRA',1,'Justificación real.');
+  await recount(f,'INV');
+  await save('INV',a,'CUADRA',2,'Justificación real.');
   assert.equal(service.getPendingJustifications(user)[0].canClose,false);
   assert.equal(service.getPendingJustifications(user)[0].canForceClose,true);
   await assert.rejects(service.finishReviewAndClose({inventoryId:'INV',user}),/No se puede cerrar/);
@@ -651,16 +687,15 @@ test('forced close records missing justifications in the final file and keeps th
   assert.equal(result.forcedItems.join(),'B,C');assert.equal(result.masterFailed.length,0);
   assert.equal(batches.length,1);assert.equal(batches[0].updates.length,2);
   const main=sheets.get(contract.member(b));
-  assert.equal(main.Estado,'NO CUADRA');assert.equal(main.Razon,'CIERRE FORZADO');
-  assert.match(main.Comentario_Justificacion,/^CIERRE FORZADO por Reviewer/);assert.equal(main.Diferencia,-2);
-  assert.equal(sheets.get(contract.member(a)).Comentario_Justificacion,'Justificación real.','a real review is not rewritten');
+  assert.equal(main.Estado_Justificacion_2,'NO CUADRA');assert.equal(main.Razon_Justificacion_2,'CIERRE FORZADO');
+  assert.match(main.Comentario_Justificacion_2,/^CIERRE FORZADO por Reviewer/);assert.equal(main.Diferencia,-2);
+  assert.equal(sheets.get(contract.member(a)).Comentario_Justificacion_2,'Justificación real.','a real review is not rewritten');
   assert.equal(closures.length,1);
   const rows=closures[0].inventory.items,[rowA,rowB]=['A','B'].map(sku=>rows.find(item=>item.SKU===sku));
-  assert.equal(rowA.Comentario_Justificacion,'Justificación real.');assert.equal(rowA.Estado,'CUADRA');
-  assert.equal(rowB.Estado,'NO CUADRA');assert.equal(rowB.Razon,'CIERRE FORZADO');
-  assert.match(rowB.Comentario_Justificacion,/^CIERRE FORZADO por Reviewer/);
-  assert.equal(rowB.Responsable_Justificacion,'Reviewer');assert.equal(rowB.Diferencia,-2);
-  assert.equal(contract.finalItem(rowB).Razon,'CIERRE FORZADO');
+  assert.equal(rowA.Comentario_Justificacion_2,'Justificación real.');assert.equal(rowA.Estado_Justificacion_2,'CUADRA');
+  assert.equal(rowB.Estado_Justificacion_2,'NO CUADRA');assert.equal(rowB.Razon_Justificacion_2,'CIERRE FORZADO');
+  assert.match(rowB.Comentario_Justificacion_2,/^CIERRE FORZADO por Reviewer/);
+  assert.equal(rowB.Responsable_Justificacion_2,'Reviewer');assert.equal(rowB.Diferencia,-2);
   assert.equal(closures[0].justifications.filter(j=>j.forced).length,2);
   const stored=service.getInventoryRaw('INV');
   assert.equal(stored.status,'REVISADO');assert.equal(stored.forcedClose.items.join(),'B,C');
@@ -670,8 +705,7 @@ test('forced close records missing justifications in the final file and keeps th
 test('forced close after a recount writes the second review and keeps a replaced explanation as history',async()=>{
   const context=fixture(),{service,put,save,closures,sheets}=context,a=counted('A');
   put({id:'INV',type:LEGACY_40,name:'Example',status:'PENDIENTE_JUSTIFICACION',center:'1120',items:[a]});
-  await save('INV',a,'NO CUADRA',1,'Primera explicación.');
-  const rec=service.enableRecount({inventoryId:'INV',user}).recountInventory;
+  const rec=(await service.enableDirectRecount({inventoryId:'INV',user})).recountInventory;
   await service.updateCount({inventoryId:rec.id,itemId:rec.items[0].id,stockFisico:9,malEstado:0,user});
   service.submitInventoryForReview({inventoryId:rec.id,user});
   await save('INV',a,'NO CUADRA',2,'Explicación vieja.');
@@ -682,18 +716,18 @@ test('forced close after a recount writes the second review and keeps a replaced
   service.submitInventoryForReview({inventoryId:rec.id,user});
   await service.forceCloseInventory({inventoryId:rec.id,user});
   const row=closures[0].inventory.items[0];
-  assert.equal(row.Comentario_Justificacion,'Primera explicación.');
+  assert.ok(!row.Comentario_Justificacion,'No first explanation is made up');
   assert.equal(row.Razon_Justificacion_2,'CIERRE FORZADO');assert.equal(row.Estado_Justificacion_2,'NO CUADRA');
   assert.equal(row.Stock_Total_Reconteo,8);
   assert.equal(closures[0].justifications.find(j=>j.superseded).justification,'Explicación vieja.');
   const main=sheets.get(contract.member(a));
-  assert.equal(main.Comentario_Justificacion,'Primera explicación.');
+  assert.ok(!main.Comentario_Justificacion);
   assert.equal(main.Razon_Justificacion_2,'CIERRE FORZADO');assert.equal(main.Stock_Total_Reconteo,8);
   assert.equal(service.getInventoryRaw(rec.id).status,'REVISADO');
 });
 
 test('forced close is refused while a count or recount is unsigned, and the route is exclusive',async()=>{
-  const {service,put,save,closures}=fixture(),a=counted('A');
+  const {service,put,closures}=fixture(),a=counted('A');
   put({id:'OPEN',type:LEGACY_40,name:'Example',status:'EN_PROGRESO',center:'1120',items:[a]});
   await assert.rejects(service.forceCloseInventory({inventoryId:'OPEN',user}),/solo omite justificaciones/);
   put({id:'BLANK',type:LEGACY_40,name:'Example',status:'PENDIENTE_JUSTIFICACION',center:'1120',
@@ -701,8 +735,8 @@ test('forced close is refused while a count or recount is unsigned, and the rout
   await assert.rejects(service.forceCloseInventory({inventoryId:'BLANK',user}),/solo omite justificaciones/);
   const b=counted('B');
   put({id:'REC',type:LEGACY_40,name:'Example',status:'PENDIENTE_JUSTIFICACION',center:'1120',items:[b]});
-  await save('REC',b,'NO CUADRA');
-  service.enableRecount({inventoryId:'REC',user});
+  await assert.rejects(service.forceCloseInventory({inventoryId:'REC',user}),/solo omite justificaciones/,'differences are recounted first');
+  await service.enableDirectRecount({inventoryId:'REC',user});
   await assert.rejects(service.forceCloseInventory({inventoryId:'REC',user}),/solo omite justificaciones/);
   assert.equal(closures.length,0);
   const routes=fs.readFileSync(path.join(root,'src/routes/justificationRoutes.js'),'utf8');
@@ -731,44 +765,45 @@ test('only the exact Alonso username passes the forced close guard',()=>{
 });
 
 test('forced close writes the main sheet only after the final file exists',async()=>{
-  const {service,put,sheets,batches,failures}=fixture(),a=counted('A');
+  const f=fixture(),{service,put,sheets,batches,failures}=f,a=counted('A');
   put({id:'INV',type:LEGACY_40,name:'Example',status:'PENDIENTE_JUSTIFICACION',center:'1120',items:[a]});
+  await recount(f,'INV');
   failures.drive=true;
   await assert.rejects(service.forceCloseInventory({inventoryId:'INV',user}),/Drive no disponible/);
-  assert.equal(batches.length,0);assert.equal(sheets.get(contract.member(a)).Razon,undefined);
+  assert.equal(batches.length,0);assert.ok(!sheets.get(contract.member(a)).Razon_Justificacion_2);
 });
 
 test('forced close stays closed and reports what the main sheet did not take',async()=>{
   for(const [failure,expected] of [['B','B'],['network','A,B,C']]){
-    const {service,put,sheets,failures}=fixture(),items=['A','B','C'].map(sku=>counted(sku));
+    const f=fixture(),{service,put,sheets,failures}=f,items=['A','B','C'].map(sku=>counted(sku));
     put({id:'INV',type:LEGACY_40,name:'Example',status:'PENDIENTE_JUSTIFICACION',center:'1120',items});
+    await recount(f,'INV');
     failures.batch=failure;
     const result=await service.forceCloseInventory({inventoryId:'INV',user});
     assert.equal(result.masterFailed.map(entry=>entry.sku).join(),expected);
     const stored=service.getInventoryRaw('INV');
     assert.equal(stored.status,'REVISADO');assert.equal(stored.forcedClose.masterFailed.length,expected.split(',').length);
-    if(failure==='B')assert.equal(sheets.get(contract.member(items[0])).Razon,'CIERRE FORZADO');
+    if(failure==='B')assert.equal(sheets.get(contract.member(items[0])).Razon_Justificacion_2,'CIERRE FORZADO');
   }
 });
 
 test('forced close sends the main sheet in batches below the Apps Script limit',async()=>{
-  const {service,put,batches}=fixture(),items=Array.from({length:120},(_,index)=>counted(`S${index}`));
+  const f=fixture(),{service,put,batches}=f,items=Array.from({length:120},(_,index)=>counted(`S${index}`));
   put({id:'INV',type:LEGACY_40,name:'Example',status:'PENDIENTE_JUSTIFICACION',center:'1120',items});
+  await recount(f,'INV');
   const result=await service.forceCloseInventory({inventoryId:'INV',user});
   assert.equal(batches.map(batch=>batch.updates.length).join(),'50,50,20');
   assert.equal(result.masterFailed.length,0);
 });
 
 test('weekly forced close writes its main sheet with the context its script validates',async()=>{
-  const {service,put,sheets,closures,gasContext}=fixture(),item={...counted(),Schema_Version:contract.weeklyVersion};
+  const f=fixture(),{service,put,sheets,closures}=f,item={...counted(),Schema_Version:contract.weeklyVersion};
   put({id:'WEEK',type:'SEMANAL',name:'Semanal',status:'PENDIENTE_JUSTIFICACION',center:'1120',items:[item]});
-  const script=fs.readFileSync(path.join(root,'integrations/apps-script/produccion/InventoryWebhookSemanales.gs'),'utf8');
-  const validate=script.slice(script.indexOf('function validateJustificationStage_'),script.indexOf('function upsertCount_'));
-  vm.runInContext(validate,gasContext);
+  await recount(f,'WEEK');
   const result=await service.forceCloseInventory({inventoryId:'WEEK',user});
   assert.equal(result.masterFailed.length,0);assert.equal(closures.length,1);
   const main=sheets.get(contract.member(item));
-  assert.equal(main.Razon,'CIERRE FORZADO');assert.equal(main.Cantidad_Justificada_1,0);assert.equal(main.Stock_Sistema,10);
+  assert.equal(main.Razon_Justificacion_2,'CIERRE FORZADO');assert.equal(main.Cantidad_Justificada_2,0);assert.equal(main.Stock_Sistema,10);
 });
 
 const countUser={...user,role:'ADMIN'};
@@ -804,8 +839,7 @@ for (const weekly of [false,true]) {
       await service.updateCount({inventoryId:'INV',itemId:items[0].id,stockFisico:8,malEstado:1,user:countUser});
       await service.updateCount({inventoryId:'INV',itemId:items[1].id,stockFisico:10,malEstado:0,user:countUser});
       await submit('INV');
-      await save('INV',items[0],'NO CUADRA',1,'Primera.');
-      const rec=service.enableRecount({inventoryId:'INV',user}).recountInventory;
+      const rec=(await service.enableDirectRecount({inventoryId:'INV',user})).recountInventory;
       await service.updateCount({inventoryId:rec.id,itemId:rec.items[0].id,stockFisico:7,malEstado:2,user:{...countUser,username:'otro',displayName:'Otro contador'}});
       await submit(rec.id);
       await save('INV',items[0],'NO CUADRA',2,'Segunda.');
@@ -893,9 +927,14 @@ test('a justification sends pending counts first, because the script reads that 
   put({id:'INV',type:LEGACY_40,name:'Example',status:'EN_PROGRESO',center:'1120',items:[item]});
   await service.updateCount({inventoryId:'INV',itemId:item.id,stockFisico:7,malEstado:0,user:countUser});
   service.submitInventoryForReview({inventoryId:'INV',user});
-  await save('INV',item,'NO CUADRA');
+  const rec=(await service.enableDirectRecount({inventoryId:'INV',user})).recountInventory;
+  await service.updateCount({inventoryId:rec.id,itemId:rec.items[0].id,stockFisico:6,malEstado:0,user:countUser});
+  service.submitInventoryForReview({inventoryId:rec.id,user});
+  await save('INV',item,'NO CUADRA',2);
   assert.equal(sheets.get(contract.member(item)).Stock_Total,7);
+  assert.equal(sheets.get(contract.member(item)).Stock_Total_Reconteo,6);
   assert.equal(sent(context,'INV'),undefined);
+  assert.equal(sent(context,rec.id),undefined);
 });
 
 test('a weekly cycle reset survives being replaced by a newer count',async()=>{
@@ -1080,8 +1119,12 @@ test('operations that continue after sending pending counts do not bring them ba
   put({id:'REVIEW',type:LEGACY_40,name:'Example',status:'EN_PROGRESO',center:'1120',items:[reviewed]});
   await service.updateCount({inventoryId:'REVIEW',itemId:reviewed.id,stockFisico:7,malEstado:0,user:countUser});
   service.submitInventoryForReview({inventoryId:'REVIEW',user});
-  await context.save('REVIEW',reviewed,'CUADRA');
+  const rec=(await service.enableDirectRecount({inventoryId:'REVIEW',user})).recountInventory;
+  await service.updateCount({inventoryId:rec.id,itemId:rec.items[0].id,stockFisico:7,malEstado:0,user:countUser});
+  service.submitInventoryForReview({inventoryId:rec.id,user});
+  await context.save('REVIEW',reviewed,'CUADRA',2);
   assert.equal(sent(context,'REVIEW'),undefined,'after a justification');
+  assert.equal(sent(context,rec.id),undefined,'after a justification, in the recount');
 
   const closed=blank('B');
   put({id:'CLOSE',type:LEGACY_40,name:'Example',status:'EN_PROGRESO',center:'1120',items:[closed]});
@@ -1096,14 +1139,15 @@ test('operations that continue after sending pending counts do not bring them ba
   await service.updateCount({inventoryId:'REOPEN',itemId:reopened.id,stockFisico:10,malEstado:0,user:countUser});
   await service.reopenInventory({inventoryId:'REOPEN',user,targetPhase:'1ER_CONTEO'});
   assert.equal(sent(context,'REOPEN'),undefined,'after a reopening');
-  assert.equal(batches.length,3);
+  assert.equal(batches.length,4);
 });
 
 test('reopening justification for chosen codes asks only for those and keeps the others as they closed',async()=>{
-  const {service,put,save,closures}=fixture(),a=counted('A'),b=counted('B');
+  const f=fixture(),{service,put,save,closures}=f,a=counted('A'),b=counted('B');
   put({id:'INV',type:LEGACY_40,name:'Example',status:'EN_PROGRESO',center:'1120',items:[a,b]});
   service.submitInventoryForReview({inventoryId:'INV',user});
-  await save('INV',a,'CUADRA',1,'Guía de remisión de A.'); await save('INV',b,'CUADRA',1,'Guía de remisión de B.');
+  await recount(f,'INV');
+  await save('INV',a,'CUADRA',2,'Guía de remisión de A.'); await save('INV',b,'CUADRA',2,'Guía de remisión de B.');
   await service.finishReviewAndClose({inventoryId:'INV',user});
   await assert.rejects(service.reopenInventory({inventoryId:'INV',user,targetPhase:'JUSTIFICACION',syncFromGAS:false,itemKeys:['otro']}),/al menos un código/);
   await service.reopenInventory({inventoryId:'INV',user,targetPhase:'JUSTIFICACION',syncFromGAS:false,itemKeys:[contract.member(a)]});
@@ -1115,113 +1159,146 @@ test('reopening justification for chosen codes asks only for those and keeps the
   assert.deepEqual([kept.reopenLocked,kept.canJustify,kept.reviewComplete],[true,false,true]);
   assert.equal(task.pendingJustificationsCount,1);
   assert.equal(task.reopenItemKeys.join(),contract.member(a));
-  assert.equal(reopened.justificationRound,1,'A code that matched at its first review is reviewed again in that round');
-  await assert.rejects(save('INV',b,'NO CUADRA',1,'Otra explicación.'),/no fue habilitado/);
-  await assert.rejects(save('INV',a,'NO CUADRA',2,'Ronda equivocada.'),/no está habilitada/);
-  await save('INV',a,'NO CUADRA',1,'Se encontró la salida de una pieza.');
+  assert.equal(reopened.justificationRound,2,'A recounted code is reviewed again in the second round');
+  await assert.rejects(save('INV',b,'NO CUADRA',2,'Otra explicación.'),/no fue habilitado/);
+  await assert.rejects(save('INV',a,'NO CUADRA',1,'Ronda equivocada.'),/no está habilitada/);
+  await save('INV',a,'NO CUADRA',2,'Se encontró la salida de una pieza.');
   assert.equal(service.getPendingJustifications(user)[0].canClose,true);
   await service.finishReviewAndClose({inventoryId:'INV',user});
   const closed=closures.at(-1).inventory.items;
-  assert.equal(closed.find(item=>item.SKU==='A').Estado,'NO CUADRA');
-  assert.equal(closed.find(item=>item.SKU==='A').Comentario_Justificacion,'Se encontró la salida de una pieza.');
-  assert.equal(closed.find(item=>item.SKU==='B').Estado,'CUADRA');
-  assert.equal(closed.find(item=>item.SKU==='B').Comentario_Justificacion,'Guía de remisión de B.');
+  assert.equal(closed.find(item=>item.SKU==='A').Estado_Justificacion_2,'NO CUADRA');
+  assert.equal(closed.find(item=>item.SKU==='A').Comentario_Justificacion_2,'Se encontró la salida de una pieza.');
+  assert.equal(closed.find(item=>item.SKU==='B').Estado_Justificacion_2,'CUADRA');
+  assert.equal(closed.find(item=>item.SKU==='B').Comentario_Justificacion_2,'Guía de remisión de B.');
 });
 
 test('reopening justification without a list of codes keeps every review and lets any code be reviewed again',async()=>{
-  const {service,put,save}=fixture(),a=counted('A'),b=counted('B');
+  const f=fixture(),{service,put,save}=f,a=counted('A'),b=counted('B');
   put({id:'INV',type:LEGACY_40,name:'Example',status:'EN_PROGRESO',center:'1120',items:[a,b]});
   service.submitInventoryForReview({inventoryId:'INV',user});
-  await save('INV',a,'CUADRA'); await save('INV',b,'CUADRA');
+  await recount(f,'INV');
+  await save('INV',a,'CUADRA',2); await save('INV',b,'CUADRA',2);
   await service.finishReviewAndClose({inventoryId:'INV',user});
   await service.reopenInventory({inventoryId:'INV',user,targetPhase:'JUSTIFICACION',syncFromGAS:false,itemKeys:[contract.member(a)]});
   await service.reopenInventory({inventoryId:'INV',user,targetPhase:'JUSTIFICACION',syncFromGAS:false});
   const task=service.getPendingJustifications(user)[0];
   assert.equal(task.reopenItemKeys,null);
-  assert.ok(task.items.every(item=>!item.reopenLocked&&item.canJustify&&item.justificationRound===1));
+  assert.ok(task.items.every(item=>!item.reopenLocked&&item.canJustify&&item.justificationRound===2));
   assert.equal(task.pendingJustificationsCount,0);
   assert.equal(task.canClose,true);
 });
 
-test('a reopened inventory with a recount asks again for nothing: matched codes stay in the first round, recounted ones in the second',async()=>{
-  const {service,put,save}=fixture(),a=counted('A'),b=counted('B');
+test('a reopened inventory with a recount asks again for nothing, and a chosen code is reviewed again in the second round',async()=>{
+  const f=fixture(),{service,put,save}=f,a=counted('A'),b=counted('B');
   put({id:'INV',type:LEGACY_40,name:'Example',status:'EN_PROGRESO',center:'1120',items:[a,b]});
   service.submitInventoryForReview({inventoryId:'INV',user});
-  await save('INV',a,'CUADRA'); await save('INV',b,'NO CUADRA');
-  const rec=service.enableRecount({inventoryId:'INV',user}).recountInventory;
-  await service.updateCount({inventoryId:rec.id,itemId:rec.items[0].id,stockFisico:9,malEstado:0,user});
-  service.submitInventoryForReview({inventoryId:rec.id,user});
-  await save('INV',b,'NO CUADRA',2,'Falta una pieza tras el reconteo.');
+  await recount(f,'INV',9);
+  await save('INV',a,'CUADRA',2); await save('INV',b,'NO CUADRA',2,'Falta una pieza tras el reconteo.');
   await service.finishReviewAndClose({inventoryId:'INV',user});
   await service.reopenInventory({inventoryId:'INV',user,targetPhase:'JUSTIFICACION',syncFromGAS:false});
   let task=service.getPendingJustifications(user)[0];
   assert.equal(task.status,'RECONTEO_COMPLETADO');
-  assert.deepEqual(['A','B'].map(sku=>task.items.find(item=>item.SKU===sku).justificationRound),[1,2]);
+  assert.deepEqual(['A','B'].map(sku=>task.items.find(item=>item.SKU===sku).justificationRound),[2,2]);
   assert.equal(task.pendingJustificationsCount,0,task.closeBlockers.join(' '));
   assert.equal(task.canClose,true);
-  // Choosing the matched code reviews it again in its first round, which the script accepts while the recount is complete.
   await service.reopenInventory({inventoryId:'INV',user,targetPhase:'JUSTIFICACION',syncFromGAS:false,itemKeys:[contract.member(a)]});
   task=service.getPendingJustifications(user)[0];
   // reopenedAt is stamped 1 ms ahead; a review in that same instant would read as older than the reopening.
   await new Promise(resolve=>setTimeout(resolve,3));
   assert.equal(task.pendingJustificationsCount,1);
-  await save('INV',a,'CUADRA',1,'Se revisó de nuevo la guía.');
+  await save('INV',a,'CUADRA',2,'Se revisó de nuevo la guía.');
   assert.equal(service.getPendingJustifications(user)[0].canClose,true);
 });
 
-test('the first justification can close with NO CUADRA items, keeping their difference for administration',async()=>{
-  const {service,put,save,closures}=fixture(),a=counted('A'),b=counted('B');
+test('an inventory closed before the rule can still be reopened and reviewed in its first round',async()=>{
+  const {service,put,save,closures,sheets}=fixture();
+  const item={...counted('A'),Estado:'CUADRA',Comentario_Justificacion:'Guía anterior.',Fecha_Primera_Justificacion:old};
+  put({id:'INV',type:LEGACY_40,name:'Example',status:'REVISADO',isFinalized:true,center:'1120',items:[item]});
+  await service.reopenInventory({inventoryId:'INV',user,targetPhase:'JUSTIFICACION',syncFromGAS:false});
+  await new Promise(resolve=>setTimeout(resolve,3));
+  const task=service.getPendingJustifications(user)[0];
+  assert.deepEqual([task.items[0].justificationRound,task.items[0].canJustify,task.canEnableDirectRecount],[1,true,false]);
+  await save('INV',item,'NO CUADRA',1,'Una con respaldo.',1);
+  assert.equal(contract.differenceDetail(sheets.get(contract.member(item))).remaining,-1);
+  await service.finishReviewAndClose({inventoryId:'INV',user});
+  const closed=closures[0].inventory.items[0];
+  assert.equal(closed.Estado,'NO CUADRA');
+  assert.equal(closed.Cantidad_Justificada_1,1);
+});
+
+test('the review after the recount can close with NO CUADRA items, keeping their difference for administration',async()=>{
+  const f=fixture(),{service,put,save,closures}=f,a=counted('A'),b=counted('B');
   put({id:'INV',type:LEGACY_40,name:'Example',status:'EN_PROGRESO',center:'1120',items:[a,b]});
   service.submitInventoryForReview({inventoryId:'INV',user});
-  await save('INV',a,'CUADRA',1,'Guía de remisión.');
+  await recount(f,'INV');
+  await save('INV',a,'CUADRA',2,'Guía de remisión.');
   let task=service.getPendingJustifications(user)[0];
-  assert.equal(task.canClose,false,'Every first justification is still required');
+  assert.equal(task.canClose,false,'Every review is still required');
   assert.ok(task.closeBlockers.some(b=>/1 justificación\(es\) pendiente/.test(b)));
-  await save('INV',b,'NO CUADRA',1,'Se resolverá con administración.');
+  await save('INV',b,'NO CUADRA',2,'Se resolverá con administración.');
   task=service.getPendingJustifications(user)[0];
   assert.equal(task.canClose,true,task.closeBlockers.join(' '));
-  assert.equal(task.canEnableRecount,true);
+  assert.equal(task.canEnableRecount2,true);
   await service.finishReviewAndClose({inventoryId:'INV',user});
   const closed=closures.at(-1).inventory.items.find(item=>item.SKU==='B');
-  assert.equal(closed.Estado,'NO CUADRA');
+  assert.equal(closed.Estado_Justificacion_2,'NO CUADRA');
   assert.equal(closed.Diferencia,-2);
 });
 
 test('an unused reopening can be undone: the inventory closes again with its date, final file and justifications',async()=>{
-  const {service,put,save}=fixture(),a=counted('A'),b=counted('B');
+  const f=fixture(),{service,put,save}=f,a=counted('A'),b=counted('B');
   put({id:'INV',type:LEGACY_40,name:'CICLICO-1820-2026-10-21',status:'EN_PROGRESO',center:'1820',items:[a,b]});
   service.submitInventoryForReview({inventoryId:'INV',user});
-  await save('INV',a,'CUADRA',1,'Guía A.'); await save('INV',b,'NO CUADRA',1,'Con administración.');
+  await recount(f,'INV');
+  await save('INV',a,'CUADRA',2,'Guía A.'); await save('INV',b,'NO CUADRA',2,'Con administración.');
   await service.finishReviewAndClose({inventoryId:'INV',user});
   const closed=structuredClone(service.getInventoryRaw('INV'));
   assert.throws(()=>service.restoreLastClosure({inventoryId:'INV',user}),/ya está cerrado/);
   await new Promise(resolve=>setTimeout(resolve,3));
-  await service.reopenInventory({inventoryId:'INV',user,targetPhase:'1ER_CONTEO',syncFromGAS:false});
-  assert.equal(service.getInventoryRaw('INV').status,'EN_PROGRESO');
+  await assert.rejects(service.reopenInventory({inventoryId:'INV',user,targetPhase:'1ER_CONTEO',syncFromGAS:false}),/no se puede volver a abrir el primer conteo/);
+  await service.reopenInventory({inventoryId:'INV',user,targetPhase:'RECONTEO_1',syncFromGAS:false});
+  assert.equal(service.getInventoryRaw('INV').status,'EN_RECONTEO');
   assert.throws(()=>service.restoreLastClosure({inventoryId:'INV',fileId:'otro',user}),/último cierre/);
   const result=service.restoreLastClosure({inventoryId:'INV',fileId:closed.driveFileId,user});
   const inv=service.getInventoryRaw('INV');
   assert.match(result.message,/restaurado/);
   assert.deepEqual([inv.status,inv.isFinalized,inv.closedAt,inv.driveFileId],['REVISADO',true,closed.closedAt,closed.driveFileId]);
-  assert.equal(inv.countNotBefore,undefined); assert.equal(inv.firstReviewNotBefore,undefined); assert.equal(inv.reopenedPhase,undefined);
+  assert.equal(inv.countNotBefore,closed.countNotBefore); assert.equal(inv.secondReviewNotBefore,closed.secondReviewNotBefore);
+  assert.equal(inv.reopenedPhase,undefined);
   assert.equal(inv.restoredClosures.length,1);
-  assert.equal(inv.items.find(item=>item.SKU==='B').Estado,'NO CUADRA');
+  assert.equal(inv.items.find(item=>item.SKU==='B').Estado_Justificacion_2,'NO CUADRA');
   const task=service.getPendingJustifications(user,null,{includeFinalized:true}).find(t=>t.inventoryId==='INV');
   assert.equal(task.isFinalized,true);
 });
 
 test('a reopening already used is not undone, so nothing recorded after it is lost',async()=>{
-  const {service,put,save}=fixture(),a=counted('A');
+  const f=fixture(),{service,put,save}=f,a=counted('A');
   put({id:'INV',type:LEGACY_40,name:'Example',status:'EN_PROGRESO',center:'1820',items:[a]});
   service.submitInventoryForReview({inventoryId:'INV',user});
-  await save('INV',a,'CUADRA',1,'Guía A.');
+  await recount(f,'INV');
+  await save('INV',a,'CUADRA',2,'Guía A.');
   await service.finishReviewAndClose({inventoryId:'INV',user});
   await new Promise(resolve=>setTimeout(resolve,3));
-  await service.reopenInventory({inventoryId:'INV',user,targetPhase:'1ER_CONTEO',syncFromGAS:false});
+  await service.reopenInventory({inventoryId:'INV',user,targetPhase:'JUSTIFICACION',syncFromGAS:false});
   await new Promise(resolve=>setTimeout(resolve,3));
-  await service.updateCount({inventoryId:'INV',itemId:a.id,stockFisico:9,malEstado:0,user});
+  await save('INV',a,'NO CUADRA',2,'Revisado de nuevo.');
   assert.throws(()=>service.restoreLastClosure({inventoryId:'INV',user}),/después de la reapertura \(A\)/);
+  assert.equal(service.getInventoryRaw('INV').isFinalized,false);
+});
+
+test('a first count without differences can be reopened and that reopening undone',async()=>{
+  const {service,put}=fixture(),a=contract.normalize({...counted('A'),Stock_Buen_Estado:10,Stock_Total:10});
+  put({id:'INV',type:LEGACY_40,name:'Example',status:'EN_PROGRESO',center:'1820',items:[a]});
+  service.submitInventoryForReview({inventoryId:'INV',user});
+  await service.finishReviewAndClose({inventoryId:'INV',user});
+  const closed=structuredClone(service.getInventoryRaw('INV'));
+  await new Promise(resolve=>setTimeout(resolve,3));
+  await service.reopenInventory({inventoryId:'INV',user,targetPhase:'1ER_CONTEO',syncFromGAS:false});
   assert.equal(service.getInventoryRaw('INV').status,'EN_PROGRESO');
+  service.restoreLastClosure({inventoryId:'INV',user});
+  const inv=service.getInventoryRaw('INV');
+  assert.deepEqual([inv.status,inv.isFinalized,inv.closedAt],['REVISADO',true,closed.closedAt]);
+  assert.equal(inv.countNotBefore,undefined); assert.equal(inv.firstReviewNotBefore,undefined); assert.equal(inv.reopenedPhase,undefined);
 });
 
 test('direct recount sends unjustified differences to recount right after the first count',async()=>{
@@ -1230,13 +1307,12 @@ test('direct recount sends unjustified differences to recount right after the fi
   service.submitInventoryForReview({inventoryId:'INV',user});
   let task=service.getPendingJustifications(user)[0];
   assert.equal(task.canEnableDirectRecount,true);assert.equal(task.canEnableRecount,false);
-  await save('INV',b,'CUADRA');
+  await assert.rejects(save('INV',b,'CUADRA'),/no está habilitada/);
   await assert.rejects(service.enableDirectRecount({inventoryId:'INV',user:{...user,role:'AUXILIAR'}}),/Administrador o Encargado/);
   const result=await service.enableDirectRecount({inventoryId:'INV',user});
-  assert.deepEqual(result.recountInventory.items.map(item=>item.SKU).sort(),['A','C']);
+  assert.deepEqual(result.recountInventory.items.map(item=>item.SKU).sort(),['A','B','C']);
   const first=sheets.get(contract.member(a));
-  assert.equal(first.Estado,'NO CUADRA');assert.match(first.Comentario_Justificacion,/reconteo directo/);
-  assert.equal(sheets.get(contract.member(b)).Estado,'CUADRA');
+  assert.ok(!first.Estado&&!first.Comentario_Justificacion,'No first review is made up');
   task=service.getPendingJustifications(user)[0];
   assert.equal(task.status,'EN_RECONTEO');assert.equal(task.canEnableDirectRecount,false);
   await assert.rejects(service.enableDirectRecount({inventoryId:'INV',user}),/reconteo directo requiere/);
@@ -1244,6 +1320,7 @@ test('direct recount sends unjustified differences to recount right after the fi
   for(const item of rec.items)await service.updateCount({inventoryId:rec.id,itemId:item.id,stockFisico:item.SKU==='A'?10:8,malEstado:0,user});
   service.submitInventoryForReview({inventoryId:rec.id,user});
   await save('INV',a,'CUADRA',2,'El reconteo confirmó la cantidad del sistema.');
+  await save('INV',b,'NO CUADRA',2,'El reconteo confirmó el faltante.');
   await save('INV',c,'NO CUADRA',2,'El reconteo confirmó el faltante.');
   task=service.getPendingJustifications(user)[0];
   assert.equal(task.canClose,true);
@@ -1252,7 +1329,7 @@ test('direct recount sends unjustified differences to recount right after the fi
   assert.equal(closures[0].inventory.items.find(item=>item.SKU==='A').Estado_Justificacion_2,'CUADRA');
 });
 
-test('weekly direct recount keeps the first review NO CUADRA without justified units',async()=>{
+test('weekly direct recount records no first review and no justified units',async()=>{
   const {service,put,sheets}=fixture(),item={...counted(),Schema_Version:contract.weeklyVersion};
   put({id:'WEEK',type:'SEMANAL',center:'1120',name:'Semanal',status:'EN_PROGRESO',items:[item]});
   await service.updateCount({inventoryId:'WEEK',itemId:item.id,stockFisico:8,malEstado:0,user});
@@ -1260,6 +1337,6 @@ test('weekly direct recount keeps the first review NO CUADRA without justified u
   const result=await service.enableDirectRecount({inventoryId:'WEEK',user});
   assert.equal(result.itemsCount,1);
   const row=sheets.get(contract.member(item));
-  assert.equal(row.Estado,'NO CUADRA');assert.ok(!Number(row.Cantidad_Justificada_1));
+  assert.ok(!row.Estado&&!row.Comentario_Justificacion);assert.ok(!Number(row.Cantidad_Justificada_1));
   assert.equal(service.getInventoryRaw('WEEK').status,'EN_RECONTEO');
 });

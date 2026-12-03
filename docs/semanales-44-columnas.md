@@ -19,7 +19,7 @@ La versión semanal se identifica como `WEEKLY_44_V1`. Los ítems guardados por 
 | M | Cantidad Fisica Final | Último total físico + compensaciones vigentes. Es el resultado final de conteos y justificaciones. |
 | N | Total Conteo | O + P. Conserva el primer conteo físico. |
 | Q / R | Diferencia / costo del primer conteo | N − L; diferencia × K. Se conservan después de justificar. |
-| Z | Cant. Justificada 1 | Compensación de la primera justificación. |
+| Z | Cant. Justificada 1 | Compensación de la primera justificación (solo al reabrir inventarios cerrados antes sin reconteo). |
 | AB / AE / AF | Total, diferencia y costo del reconteo 1 | AB reemplaza N como base física final. |
 | AL | Cant. Justificada 2 | Compensación de la segunda justificación. |
 | AN / AQ / AR | Total, diferencia y costo del reconteo 2 | AN reemplaza AB como base física final. |
@@ -28,11 +28,13 @@ Las escrituras de conteos y justificaciones sobre una fila existente empiezan en
 
 ## CUADRA y NO CUADRA
 
+Las diferencias del primer conteo se recuentan antes de justificarlas, así que la revisión se guarda como segunda justificación (AL) sobre el total del reconteo (AB).
+
 Al marcar **CUADRA** la app calcula sola la compensación: suma ante faltantes y resta ante sobrantes, de modo que **M queda igual a L (diferencia cero con el sistema)**. Si una integración envía una cantidad con CUADRA, debe coincidir exactamente con la diferencia.
 
 Con **NO CUADRA** el encargado escribe cuánto justifica, de 0 a la diferencia; 0 conserva toda la diferencia. Justificar toda la diferencia queda registrado como CUADRA. Más que la diferencia, una cantidad negativa o con decimales se rechazan.
 
-Ejemplos sin reconteo: L=10, N=8 → Z=+2 y M=10; L=10, N=13 → Z=−3 y M=10; L=10, N=3 y 6 justificados → Z=+6, M=9 y falta realmente 1; L=10, N=13 y 2 justificados → Z=−2, M=11 y sobra realmente 1. L, N y sus diferencias siguen mostrando el punto de partida y cómo se contó, para analizar variaciones y rotación.
+Ejemplos después del reconteo: L=10, AB=8 → AL=+2 y M=10; L=10, AB=13 → AL=−3 y M=10; L=10, AB=3 y 6 justificados → AL=+6, M=9 y falta realmente 1; L=10, AB=13 y 2 justificados → AL=−2, M=11 y sobra realmente 1. L, N y sus diferencias siguen mostrando el punto de partida y cómo se contó, para analizar variaciones y rotación.
 
 Las etapas físicas no se suman entre sí. Una compensación anterior al último conteo físico permanece como historia y deja de participar en M. Un inventario semanal nuevo no hereda los conteos ni compensaciones del ciclo anterior.
 
