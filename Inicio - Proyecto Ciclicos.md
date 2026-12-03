@@ -36,12 +36,12 @@ El puerto por defecto es 3000. `GET /api/health` indica si el servidor llega a F
 | Estado | Qué se puede hacer |
 | --- | --- |
 | `EN_PROGRESO` | Contar |
-| `PENDIENTE_JUSTIFICACION` | Primera revisión, con el conteo firmado |
-| `EN_RECONTEO` | Recontar; la segunda revisión está bloqueada |
-| `RECONTEO_COMPLETADO` | Segunda revisión y, si hay NO CUADRA, segundo reconteo opcional |
+| `PENDIENTE_JUSTIFICACION` | Con diferencias, habilitar su reconteo; sin diferencias, cerrar |
+| `EN_RECONTEO` | Recontar; la justificación está bloqueada |
+| `RECONTEO_COMPLETADO` | Justificar y, si hay NO CUADRA, segundo reconteo opcional |
 | `REVISADO` | Consulta; para editar hay que reabrir |
 
-En cíclicos, el encargado también puede habilitar el reconteo directo, sin justificación previa. Detalle en [[inventory-review-flow]].
+En todos los tipos, las diferencias del primer conteo se recuentan antes de justificarlas. Detalle en [[inventory-review-flow]].
 
 ## Esquemas de columnas
 
@@ -97,5 +97,4 @@ node scripts/build-apps-script.cjs
 ## Por revisar
 
 - [ ] Algunos documentos todavía hablan de 40 o 43 columnas. Para lo vigente, guiarse por [[integrations/apps-script/produccion/README|Apps Script en producción]].
-- [ ] `src/config/index.js` trae valores por defecto para el secreto de sesión y la clave de borrado. Confirmar que producción define `JWT_SECRET` y `ADMIN_DELETE_KEY`.
 - [ ] Decidir si `.obsidian/` se agrega a `.gitignore`.
