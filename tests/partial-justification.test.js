@@ -389,7 +389,8 @@ test('justification form sends the typed quantity and refuses more than the diff
 
 test('review screen shows the justified units and what really remains', () => {
   const {view, element} = browser();
-  const inv = {id:'INV', center:'1120', status:'PENDIENTE_JUSTIFICACION',
+  // A first review is only open when its justification was reopened; otherwise differences are recounted first.
+  const inv = {id:'INV', center:'1120', status:'PENDIENTE_JUSTIFICACION', reopenedPhase:'JUSTIFICACION',
     items:[contract.update(row(), review('NO CUADRA', 6))]};
   const plan = workflow.plan(inv);
   view.tasks = [{...inv, inventoryId:'INV', inventoryName:'Example', ...plan, items:plan.items}];
