@@ -1537,13 +1537,14 @@
               <select id="progress-filter-center" class="form-select role-admin-only" aria-label="Filtrar por centro"><option value="TODOS">Todos los centros</option></select>
               <select id="progress-filter-suffix" class="form-select" aria-label="Filtrar por terminación"><option value="TODOS">Todas las terminaciones</option></select>
               <input id="progress-search" class="form-input" type="search" placeholder="Buscar inventario, terminación, centro o etapa..." aria-label="Buscar inventarios">
+              <button id="progress-view" class="btn btn-primary" type="button" title="Consultar el avance de los inventarios"><i class="fa-solid fa-eye"></i> Ver avance</button>
               <button id="progress-refresh" class="btn btn-secondary" type="button"><i class="fa-solid fa-rotate"></i> Actualizar</button>
               <button id="progress-photo-report" class="btn btn-primary" type="button" title="Descarga en Excel qué justificaciones del grupo elegido tienen su foto de respaldo, y busca en Drive las subidas otro día"><i class="fa-solid fa-file-excel"></i> Revisar respaldos</button>
             </div>
           </div>
           <div id="progress-summary" class="progress-summary" aria-live="polite"></div>
           <div id="progress-groups" class="progress-groups" aria-live="polite">
-            <div class="empty-state"><p>Cargando seguimiento...</p></div>
+            <div class="empty-state"><p>Presiona <strong>Ver avance</strong> para consultar los inventarios.</p></div>
           </div>
         </div>
       </section>
@@ -3122,17 +3123,17 @@
   <script src="/js/inventoryContract.js?v=partial-justification-1"></script>
   <script src="/js/justificationPhotoRule.js?v=1.0"></script>
   <script src="/js/views/justificationsView.js?v=lubricantes-1"></script>
-  <script src="/js/views/historyView.js?v=reports-on-demand-2"></script>
+  <script src="/js/views/historyView.js?v=progress-on-demand-1"></script>
 
   <script src="/js/components/managementReport.js?v=monthly-inventory-details-4"></script>
   <script src="/js/components/metricsReportModal.js?v=pick-inventories-1"></script>
-  <script src="/js/components/snapshotManagerModal.js?v=reports-on-demand-2"></script>
+  <script src="/js/components/snapshotManagerModal.js?v=progress-on-demand-1"></script>
   <script src="/js/components/counterReliabilityPanel.js?v=1.0"></script>
   <script src="/js/views/dashboardView.js?v=pick-inventories-1"></script>
   <script src="/js/components/reportCenterDocument.js?v=metrics-model-1"></script>
   <script src="/js/views/reportsView.js?v=reports-on-demand-2"></script>
-  <script src="/js/views/progressView.js?v=lubricantes-1"></script>
+  <script src="/js/views/progressView.js?v=progress-on-demand-1"></script>
   <script src="/js/views/userManagementView.js?v=deer-loader-2"></script>
-  <script src="/js/app.js?v=reports-on-demand-2"></script>
+  <script src="/js/app.js?v=progress-on-demand-1"></script>
 </body>
 </html>

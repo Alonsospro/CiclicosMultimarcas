@@ -2,12 +2,14 @@ window.ProgressView = {
   groups: [],
   discoveryIssues: [],
   loading: false,
+  loaded: false,
 
   init() {
     document.getElementById('progress-filter-type')?.addEventListener('change', () => this.render());
     document.getElementById('progress-filter-center')?.addEventListener('change', () => this.render());
     document.getElementById('progress-filter-suffix')?.addEventListener('change', () => this.render());
     document.getElementById('progress-search')?.addEventListener('input', () => this.render());
+    document.getElementById('progress-view')?.addEventListener('click', () => this.load());
     document.getElementById('progress-refresh')?.addEventListener('click', () => this.load(true));
     document.getElementById('progress-photo-report')?.addEventListener('click', () => this.exportPhotoReport());
   },
@@ -21,30 +23,62 @@ window.ProgressView = {
     return new Intl.DateTimeFormat('es-BO', {dateStyle:'medium', timeZone:'America/La_Paz'}).format(new Date(value));
   },
 
+  // Entering the view asks the server for nothing: it waits for "Ver avance".
+  enter() {
+    const user = window.Auth?.currentUser;
+    const owner = `${user?.username || ''}|${user?.center || ''}|${window.Auth?.sessionVersion || ''}`;
+    // A list belongs to the session that asked for it.
+    if (this.owner !== owner) {
+      this.owner = owner;
+      this.reset();
+    }
+  },
+
+  // Discards the progress on screen and any answer still on its way.
+  reset() {
+    this.requestSerial = (this.requestSerial || 0) + 1;
+    this.loading = false;
+    this.loaded = false;
+    this.groups = [];
+    this.discoveryIssues = [];
+    const refreshButton = document.getElementById('progress-refresh');
+    if (refreshButton) refreshButton.disabled = false;
+    this.populateCenters();
+    this.populateSuffixes();
+    this.render();
+  },
+
   async load(refresh = false) {
     if (!window.Auth || !window.Auth.canViewProgress()) {
       return;
     }
     if (this.loading) return;
     this.loading = true;
+    const serial = this.requestSerial = (this.requestSerial || 0) + 1;
     const groupsNode = document.getElementById('progress-groups');
     const refreshButton = document.getElementById('progress-refresh');
     if (groupsNode) groupsNode.innerHTML = `<div class="empty-state"><p>Actualizando el avance de inventarios...</p></div>`;
     if (refreshButton) refreshButton.disabled = true;
     try {
       const response = await window.API.getInventoryTracking({type:'TODOS', center:'TODOS', ...(refresh ? {refresh:'true'} : {})});
+      if (serial !== this.requestSerial) return;
+      this.loaded = true;
       this.groups = response.groups || [];
       this.discoveryIssues = response.discoveryIssues || [];
       this.populateCenters();
       this.populateSuffixes();
       this.render();
     } catch (error) {
+      if (serial !== this.requestSerial) return;
       if (groupsNode) groupsNode.innerHTML = `<div class="empty-state"><i class="fa-solid fa-triangle-exclamation"></i><p>No se pudo cargar el seguimiento.</p><small>${this.escape(error.message)}</small></div>`;
       const summary = document.getElementById('progress-summary');
       if (summary) summary.replaceChildren();
     } finally {
-      this.loading = false;
-      if (refreshButton) refreshButton.disabled = false;
+      // A discarded request leaves the flags to the one that replaced it.
+      if (serial === this.requestSerial) {
+        this.loading = false;
+        if (refreshButton) refreshButton.disabled = false;
+      }
     }
   },
 
@@ -73,6 +107,11 @@ window.ProgressView = {
     const host = document.getElementById('progress-groups');
     const summary = document.getElementById('progress-summary');
     if (!host || !summary) return;
+    if (!this.loaded) {
+      summary.innerHTML = '';
+      host.innerHTML = '<div class="empty-state"><p>Presiona <strong>Ver avance</strong> para consultar los inventarios.</p></div>';
+      return;
+    }
     const type = document.getElementById('progress-filter-type')?.value || 'TODOS';
     const center = document.getElementById('progress-filter-center')?.value || 'TODOS';
     const suffix = document.getElementById('progress-filter-suffix')?.value || 'TODOS';

@@ -102,3 +102,34 @@ test('the reports tab asks for nothing until "Ver periodos", and filters drop th
   assert.deepEqual(calls, ['catalog']);
   assert.match(read('public/js/app.js'), /case 'reports':\s+window\.ReportsView\.enter\(\);/);
 });
+
+test('the progress tab asks for nothing until "Ver avance", and a late answer is dropped', async () => {
+  const calls = [];
+  let answer;
+  const context = vm.createContext({ console, Option: function () {},
+    document: { getElementById: () => null },
+    window: { Auth: { currentUser: { username: 'a', center: '1120' }, sessionVersion: 1, canViewProgress: () => true },
+      API: { getInventoryTracking: () => { calls.push('tracking'); return new Promise(resolve => { answer = resolve; }); } } } });
+  vm.runInContext(read('public/js/views/progressView.js'), context);
+  const view = context.window.ProgressView;
+  view.enter();
+  view.enter();
+  view.render();
+  assert.equal(calls.length, 0);
+
+  const first = view.load();
+  answer({ groups: [{ inventories: [] }] });
+  await first;
+  view.enter();
+  assert.equal(view.loaded, true, 'returning keeps what was already asked for');
+  assert.equal(calls.length, 1);
+
+  const late = view.load(true);
+  view.reset();
+  answer({ groups: [{ inventories: [] }] });
+  await late;
+  assert.equal(view.loaded, false);
+  assert.equal(view.groups.length, 0);
+  assert.equal(view.loading, false);
+  assert.match(read('public/js/app.js'), /case 'progress':\s+window\.ProgressView\.enter\(\);/);
+});

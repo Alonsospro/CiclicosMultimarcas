@@ -147,7 +147,7 @@ window.Router = {
         window.ReportsView.enter();
         break;
       case 'progress':
-        window.ProgressView.load();
+        window.ProgressView.enter();
         break;
       case 'users':
         window.UserManagementView.loadUsers();

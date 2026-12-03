@@ -243,7 +243,7 @@ window.SnapshotManagerModal = {
       try { localStorage.removeItem('nibol_cached_history'); } catch (_) {}
       await this.loadSnapshots();
       if (removed && window.HistoryView?.loadHistory) window.HistoryView.loadHistory();
-      if (removed) { window.DashboardView?.reset?.(); window.ReportsView?.reset?.(); }
+      if (removed) { window.DashboardView?.reset?.(); window.ReportsView?.reset?.(); window.ProgressView?.reset?.(); }
       if (failures.length) window.Toast?.warning(`Se completaron ${removed} eliminaciones. No se pudieron completar ${failures.length}: ${failures.join(' · ')}`);
       else window.Toast?.success(`Se completaron ${removed} eliminaciones de snapshots seleccionados.`);
     } catch (err) {
@@ -294,7 +294,7 @@ window.SnapshotManagerModal = {
 
       // The report on screen is outdated; it is read again when the user asks for it.
       window.DashboardView?.reset?.();
-      window.ReportsView?.reset?.();
+      window.ReportsView?.reset?.(); window.ProgressView?.reset?.();
     } catch (err) {
       console.error('[SnapshotManagerModal] Error deleting snapshot:', err);
       window.Toast.danger(err.message || 'Error al eliminar snapshot');
@@ -332,7 +332,7 @@ window.SnapshotManagerModal = {
         window.HistoryView.loadHistory();
       }
       window.DashboardView?.reset?.();
-      window.ReportsView?.reset?.();
+      window.ReportsView?.reset?.(); window.ProgressView?.reset?.();
     } catch (err) {
       window.Toast.danger('Error al recalcular consolidados: ' + err.message);
     } finally {
