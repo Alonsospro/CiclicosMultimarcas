@@ -81,3 +81,24 @@ test('deleting two selected copies of one inventory deletes both files', async (
   await manager.deleteSelectedSnapshots();
   assert.deepEqual(deleted, ['F1', 'F2']);
 });
+
+test('the reports tab asks for nothing until "Ver periodos", and filters drop the list', async () => {
+  const calls = [];
+  const context = vm.createContext({ console,
+    document: { getElementById: () => null, querySelectorAll: () => [] },
+    window: { Auth: { currentUser: { username: 'a', role: 'ADMIN', center: '1120' }, sessionVersion: 1 },
+      API: { getReportCatalog: async () => { calls.push('catalog'); return { SEMANAL: [] }; }, getReportLog: async () => { calls.push('log'); return { log: [] }; } } } });
+  vm.runInContext(read('public/js/views/reportsView.js'), context);
+  const view = context.window.ReportsView;
+  view.enter();
+  view.enter();
+  assert.deepEqual(calls, []);
+  await view.load();
+  assert.deepEqual(calls, ['catalog']);
+  view.enter();
+  assert.ok(view.catalog, 'returning keeps the list already asked for');
+  view.reset();
+  assert.equal(view.catalog, null);
+  assert.deepEqual(calls, ['catalog']);
+  assert.match(read('public/js/app.js'), /case 'reports':\s+window\.ReportsView\.enter\(\);/);
+});

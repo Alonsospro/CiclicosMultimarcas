@@ -144,7 +144,7 @@ window.Router = {
         window.DashboardView.open();
         break;
       case 'reports':
-        window.ReportsView.load();
+        window.ReportsView.enter();
         break;
       case 'progress':
         window.ProgressView.load();

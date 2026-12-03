@@ -173,6 +173,7 @@ window.HistoryView = {
 
       // The report on screen is outdated; it is read again when the user asks for it.
       window.DashboardView?.reset?.();
+      window.ReportsView?.reset?.();
 
       // Also refresh modal if open
       if (window.SnapshotManagerModal && typeof window.SnapshotManagerModal.loadSnapshots === 'function') {

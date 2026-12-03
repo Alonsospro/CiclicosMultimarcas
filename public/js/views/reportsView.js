@@ -25,7 +25,9 @@ window.ReportsView = {
         this.renderTable();
       });
     });
-    ['rc-filter-type', 'rc-filter-center'].forEach(id => document.getElementById(id)?.addEventListener('change', () => this.load()));
+    // Changing a filter only changes what will be asked for.
+    ['rc-filter-type', 'rc-filter-center'].forEach(id => document.getElementById(id)?.addEventListener('change', () => this.reset()));
+    document.getElementById('rc-view')?.addEventListener('click', () => this.load());
     document.getElementById('rc-refresh')?.addEventListener('click', () => this.load(true));
     document.getElementById('rc-table-body')?.addEventListener('click', event => {
       const button = event.target.closest('[data-generate]');
@@ -65,17 +67,42 @@ window.ReportsView = {
     };
   },
 
+  // Entering the view asks the server for nothing: it waits for "Ver periodos".
+  enter() {
+    this.init();
+    const user = window.Auth?.currentUser;
+    const owner = `${user?.username || ''}|${user?.center || ''}|${window.Auth?.sessionVersion || ''}`;
+    // A list belongs to the session that asked for it.
+    if (this.owner !== owner) {
+      this.owner = owner;
+      this.reset();
+    }
+  },
+
+  // Discards the periods on screen and any answer still on its way.
+  reset() {
+    this.requestSerial = (this.requestSerial || 0) + 1;
+    this.catalog = null;
+    this.renderTabs();
+    this.renderTable();
+    const log = document.getElementById('rc-log-body');
+    if (log) log.innerHTML = '<tr><td colspan="7" class="rc-empty">El historial se muestra al presionar «Ver periodos».</td></tr>';
+  },
+
   async load(refresh = false) {
     this.init();
+    const serial = this.requestSerial = (this.requestSerial || 0) + 1;
     const body = document.getElementById('rc-table-body');
     if (body) body.innerHTML = '<tr><td colspan="7" class="rc-empty"><i class="fa-solid fa-spinner fa-spin"></i> Cargando periodos...</td></tr>';
     try {
       const data = await window.API.getReportCatalog({ ...this.filters(), ...(refresh ? { refresh: 1 } : {}) });
+      if (serial !== this.requestSerial) return;
       this.catalog = data;
       this.renderTabs();
       this.renderTable();
       this.loadLog();
     } catch (err) {
+      if (serial !== this.requestSerial) return;
       console.error('[ReportsView] Catálogo:', err);
       if (body) body.innerHTML = `<tr><td colspan="7" class="rc-empty">${this.esc(err.message || 'No se pudieron cargar los periodos.')}</td></tr>`;
     }
@@ -107,6 +134,11 @@ window.ReportsView = {
     const counts = { GENERADO: 0, PENDIENTE: 0, EN_CURSO: 0 };
     list.forEach(item => { counts[item.status] = (counts[item.status] || 0) + 1; });
     const summary = document.getElementById('rc-summary');
+    if (!this.catalog) {
+      if (summary) summary.innerHTML = '';
+      if (body) body.innerHTML = '<tr><td colspan="7" class="rc-empty">Elige el tipo y el centro y presiona <strong>Ver periodos</strong>.</td></tr>';
+      return;
+    }
     if (summary) summary.innerHTML = Object.entries(this.STATUS).map(([key, s]) => `<span class="rc-status ${s.cls}"><i class="fa-solid ${s.icon}"></i> ${counts[key]} ${s.label.toLowerCase()}${counts[key] === 1 ? '' : 's'}</span>`).join('');
     if (!body) return;
     if (!list.length) {
