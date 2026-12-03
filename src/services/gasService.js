@@ -361,9 +361,7 @@ class GasService {
     if(!Array.isArray(result.items))throw new Error('Apps Script no devolvió una lista válida.');
     const expectedSchema=contract.schemaVersionForType(type);
     if(expectedSchema&&result.schemaVersion!==expectedSchema){
-      throw new Error(expectedSchema===contract.lubricantesVersion
-        ?'Actualice el Apps Script de Lubricantes a la nueva estructura de 44 columnas antes de cargar o contar.'
-        :'Actualice el Apps Script de este inventario a las 44 columnas antes de cargar o contar.');
+      throw new Error('Actualice el Apps Script de este inventario al modelo mensual de 44 columnas antes de cargar o contar.');
     }
     const columns=contract.columnsForSchema(expectedSchema);
     return result.items.map((row,index)=>({...contract.normalize({...(Array.isArray(row)?Object.fromEntries(columns.map((key,i)=>[key,row[i]])):row),

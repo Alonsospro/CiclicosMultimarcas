@@ -1,14 +1,15 @@
 /**
- * SEMANALES: 44 columnas A:AR. El contrato se sincroniza con scripts/build-apps-script.cjs.
- * Pegar el archivo completo en el proyecto Apps Script del Sheet semanal.
- * G: ubicación de sobrestock (se conserva; no cuenta para el ERU ni la escribe la app).
- * L: Stock Sistema, punto de partida inmutable. N: total del primer conteo físico.
- * Z / AL: compensaciones firmadas de CUADRA, positivas para faltantes y negativas para sobrantes.
- * M: Cantidad Física Final = último total físico + compensaciones vigentes.
- * Los cíclicos conservan InventoryWebhook.gs y su formato de 40 columnas.
+ * SEMANALES y CÍCLICOS: modelo mensual de 44 columnas A:AR, el mismo de Lubricantes.
+ * El contrato se sincroniza con scripts/build-apps-script.cjs.
+ * Pegar el archivo completo en los proyectos Apps Script de SEMANALES y de CICLICOS NIBOL MULTIMARCAS.
+ * Una sola vez por hoja: menú 📦 Inventarios → Reordenar columnas al modelo mensual.
+ * G: ubicación de sobrestock (se conserva; no cuenta para el ERU).
+ * L: Stock Sistema, punto de partida inmutable.
+ * M: Diferencia Final = (último total físico + compensaciones vigentes) - Stock Sistema.
+ * N:T = 1er Conteo; U:Z = Reconteo 1; AA:AF = Justificación 1; AG:AL = Reconteo 2; AM:AR = Justificación Final.
  */
 
-const SHEET_LAYOUT = 'WEEKLY_44_V1';
+const SHEET_LAYOUT = 'LUBRICANTES_44_V1';
 
 const CFG = {
   defaultCenterIfMissing: '1120',
@@ -20,7 +21,7 @@ const CFG = {
     malestado: '1q0rRvFpiFXDlXuX97odyz-bVcGZIxwEm',
     justificaciones: '1tBlqX8MXyfD6SjQ6aLoViCDqYd_8MK54'
   },
-  // Configurar ROOT_CICLICO, ROOT_BARRIDO, ROOT_MENSUAL, etc. en propiedades.
+  // Configurar ROOT_CICLICO, ROOT_SEMANAL, etc. en propiedades.
   driveRoots: {}
 };
 
@@ -115,8 +116,9 @@ const LEGACY_HEADERS = [
 const InventoryContract = (() => {
   const columns = ["SKU","Codigo_Barras","Descripcion","Ubicacion","Ubicacion_1","Ubicacion_2","Almacen","Clasificacion_ABC","Unidad","Costo_Unitario","Stock_Sistema","Stock_Total","Stock_Buen_Estado","Mal_estado","Diferencia","Costo_Diferencia","Fecha_Ultimo_Conteo","Responsable","Fecha_Primera_Justificacion","Estado","Razon","Comentario_Justificacion","Responsable_Justificacion","Fecha_Reconteo","Stock_Total_Reconteo","Reconteo","Malestado_Reconteo","Diferencia_Final","Costo_Diferencia_Final","Fecha_Justificacion_2","Estado_Justificacion_2","Razon_Justificacion_2","Comentario_Justificacion_2","Responsable_Justificacion_2","Fecha_Reconteo_2","Stock_Total_Reconteo_2","Reconteo_2","Malestado_Reconteo_2","Diferencia_Final_2","Costo_Diferencia_Final_2"];
   const has = v => v !== undefined && v !== null && String(v).trim() !== '';
-  // Weekly sheets (44 columns A:AR): G holds the overstock location, L the system stock
-  // as the immutable starting point and M the reconciled final physical quantity.
+  // 44-column sheets (A:AR): G holds the overstock location and L the system stock as the
+  // immutable starting point. weeklyColumns is the previous order (M = final physical quantity),
+  // kept to read the closures and rows written with it.
   const weeklyVersion = 'WEEKLY_44_V1';
   const lubricantesVersion = 'LUBRICANTES_44_V1';
   const weeklyVersions = [weeklyVersion, 'WEEKLY_43_V1', lubricantesVersion];
@@ -131,7 +133,7 @@ const InventoryContract = (() => {
     'Fecha de Justificacion 2','Estado de Jutificacion 2','Razon Justificacion 2','Comentario Justificacion 2',
     'Responsable Justificacion 2','Cant. Justificada 2','Fecha Reconteo 2','Total Reconteo 2','Reconteo B/E 2',
     'Reconteo M/E 2','Diferencia Reconteo 2','Costo Diferencia Reconteo 2'];
-  // Lubricantes (MENSUAL): 44 columns A:AR. M holds the reconciled net difference (Diferencia Final),
+  // Current model for Mensual (lubricantes), Semanal and Cíclico: M holds the reconciled net difference (Diferencia Final),
   // followed by 1er Conteo (N:T), Reconteo 1 (U:Z), Justificación 1 (AA:AF), Reconteo 2 (AG:AL) and Justificación Final (AM:AR).
   const lubricantesColumns = [
     ...weeklyMasterColumns,
@@ -155,9 +157,9 @@ const InventoryContract = (() => {
   const isWeeklyLayout = layout => weeklyVersions.includes(layout);
   const isWeeklyType = type => ['SEMANAL','SEMANALES'].includes(String(type || '').trim().toUpperCase());
   const isLubricantesType = type => ['MENSUAL','MENSUALES'].includes(String(type || '').trim().toUpperCase());
-  // Lubricantes (stored as MENSUAL) and Cíclicos also use 44-column sheets; their old closures keep 40 columns.
+  // Semanal, Mensual (lubricantes) and Cíclico share one 44-column model; old closures keep their own layout.
   const usesWeeklySchema = type => isWeeklyType(type) || isLubricantesType(type) || ['CICLICO','CICLICOS'].includes(String(type || '').trim().toUpperCase());
-  const schemaVersionForType = type => isLubricantesType(type) ? lubricantesVersion : (usesWeeklySchema(type) ? weeklyVersion : null);
+  const schemaVersionForType = type => usesWeeklySchema(type) ? lubricantesVersion : null;
   const columnsForSchema = schema => schema === lubricantesVersion ? lubricantesColumns : (weeklyVersions.includes(schema) ? weeklyColumns : columns);
   const headersForSchema = schema => schema === lubricantesVersion ? lubricantesHeaders : (weeklyVersions.includes(schema) ? weeklyHeaders : columns);
   const first = (...v) => v.find(has);
@@ -420,17 +422,23 @@ const InventoryContract = (() => {
     normalize,status,update,finalItem,member,latestStage,latestPhysical,adjustment,compensationNeeded,resolveJustification,differenceDetail,restoreCompensation,finalQuantity,isValidLocation,locationScore};
 })();
 
-
-const SHEET_COLUMNS = SHEET_LAYOUT === InventoryContract.weeklyVersion ? InventoryContract.weeklyColumns : InventoryContract.columns;
+const SHEET_COLUMNS = InventoryContract.columnsForSchema(SHEET_LAYOUT);
 const SHEET_WIDTH = SHEET_COLUMNS.length;
-const DEFAULT_HEADERS = SHEET_LAYOUT === InventoryContract.weeklyVersion ? InventoryContract.weeklyHeaders : LEGACY_HEADERS;
+const DEFAULT_HEADERS = InventoryContract.headersForSchema(SHEET_LAYOUT);
 const COL = Object.fromEntries(SHEET_COLUMNS.map((key,index)=>[key,index+1]));
+
+function layoutSpec_(version){
+  if(version===InventoryContract.lubricantesVersion)return {version:InventoryContract.lubricantesVersion,columns:InventoryContract.lubricantesColumns,headers:InventoryContract.lubricantesHeaders,width:InventoryContract.lubricantesColumns.length};
+  if(InventoryContract.isWeeklyLayout(version))return {version:InventoryContract.weeklyVersion,columns:InventoryContract.weeklyColumns,headers:InventoryContract.weeklyHeaders,width:InventoryContract.weeklyColumns.length};
+  return {version:null,columns:InventoryContract.columns,headers:LEGACY_HEADERS,width:LEGACY_HEADERS.length};
+}
 
 function onOpen(){
   SpreadsheetApp.getUi().createMenu('📦 Inventarios')
     .addItem('Actualizar maestros desde BD_BASE (conservar conteos)','distribuirBaseACentros')
     .addItem('Verificar columnas','asegurarTodasLasColumnas')
-    .addItem('Limpiar hojas de centros (borra filas)','limpiarHojasCentros').addToUi();
+    .addItem('Limpiar hojas de centros (borra filas)','limpiarHojasCentros')
+    .addItem('Reordenar columnas al modelo mensual (una sola vez)','reordenarColumnasModeloMensual').addToUi();
 }
 function json_(data){return ContentService.createTextOutput(JSON.stringify(data)).setMimeType(ContentService.MimeType.JSON);}
 function property_(key){return PropertiesService.getScriptProperties().getProperty(key);}
@@ -441,7 +449,7 @@ function authenticate_(p){
 }
 function doGet(e){
   const p=(e&&e.parameter)||{};
-  if(!p.action||p.action==='ping')return json_({success:true,version:2,message:'Inventarios API',timestamp:new Date().toISOString()});
+  if(!p.action||p.action==='ping')return json_({success:true,version:2,schemaVersion:SHEET_LAYOUT,message:'Inventarios API',timestamp:new Date().toISOString()});
   try{authenticate_(p);return json_(dispatchRead_(p));}catch(e){return json_({success:false,error:e.message});}
 }
 function doPost(e){
@@ -506,7 +514,7 @@ function listJustificationPhotos_(p){
 }
 function dispatchRead_(p){
   switch(p.action){
-    case 'ping':return {success:true,version:2};
+    case 'ping':return {success:true,version:2,schemaVersion:SHEET_LAYOUT};
     case 'listJustificationPhotos':return listJustificationPhotos_(p);
     case 'getItems':case 'getProducts':case 'readItems':{
       const items=readRowsAsObjects_(getCenterSheet_(p.center||p.centro));
@@ -519,7 +527,7 @@ function dispatchRead_(p){
       const folder=DriveApp.getFolderById(property_('LOGOS_FOLDER_ID')||'1ZECgK7i8DAqXH0K3quRqaIlcnbpF7nSe');
       const it=folder.getFiles(),logos=[];while(it.hasNext()){const f=it.next();logos.push({id:f.getId(),name:f.getName(),url:f.getUrl(),downloadUrl:'https://drive.google.com/uc?export=download&id='+f.getId()});}return {success:true,logos};
     }
-    case 'diagnostic':return {success:true,version:2,sheets:spreadsheet_().getSheets().filter(s=>/^\d{4}$/.test(s.getName())).map(s=>({name:s.getName(),rows:s.getLastRow(),cols:s.getLastColumn()}))};
+    case 'diagnostic':return {success:true,version:2,schemaVersion:SHEET_LAYOUT,sheets:spreadsheet_().getSheets().filter(s=>/^\d{4}$/.test(s.getName())).map(s=>({name:s.getName(),rows:s.getLastRow(),cols:s.getLastColumn()}))};
     default:throw new Error('Acción de lectura no soportada');
   }
 }
@@ -542,18 +550,31 @@ function ensureColumns_(sh){
   validateHeaders_(sh);
 }
 function headerKey_(v){return String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');}
-function validateHeaders_(sh){
-  if(sh.getMaxColumns()<SHEET_WIDTH)throw new Error('La hoja '+sh.getName()+' requiere '+SHEET_WIDTH+' columnas; no se migran datos por posición automáticamente');
-  const headers=sh.getRange(1,1,1,SHEET_WIDTH).getDisplayValues()[0];
-  DEFAULT_HEADERS.forEach((h,i)=>{
-    const aliases=[h,SHEET_COLUMNS[i]];
-    if(SHEET_COLUMNS[i]==='Estado_Justificacion_2')aliases.push('Estado de Justificacion 2');
+function validateHeaders_(sh, spec){
+  const target=spec||layoutSpec_(SHEET_LAYOUT);
+  if(sh.getMaxColumns()<target.width)throw new Error('La hoja '+sh.getName()+' requiere '+target.width+' columnas; no se migran datos por posición automáticamente');
+  const headers=sh.getRange(1,1,1,target.width).getDisplayValues()[0];
+  target.headers.forEach((h,i)=>{
+    const colKey=target.columns[i];
+    const aliases=[h,colKey];
+    if(colKey==='Estado_Justificacion_2')aliases.push('Estado de Justificacion 2','Estado de Justificacion Final','Estado de Jutificacion Final');
+    if(colKey==='Estado')aliases.push('Estado de Justificacion','Estado de Jutificacion');
+    if(colKey==='Razon')aliases.push('Razon Justificacion');
+    if(colKey==='Razon_Justificacion_2')aliases.push('Razon Justificacion Final');
     if(!aliases.some(alias=>headerKey_(headers[i])===headerKey_(alias)))throw new Error('Encabezado inesperado en '+sh.getName()+', columna '+(i+1)+': se esperaba '+h);
   });
 }
-function rowToObject_(row){const obj=Object.fromEntries(SHEET_COLUMNS.map((k,i)=>[k,row[i]]));if(SHEET_LAYOUT===InventoryContract.weeklyVersion)obj.Schema_Version=SHEET_LAYOUT;return InventoryContract.normalize(obj);}
-function readRowsAsObjects_(sh){validateHeaders_(sh);return sh.getLastRow()<2?[]:sh.getRange(2,1,sh.getLastRow()-1,SHEET_WIDTH).getValues().filter(r=>r.some(v=>v!==''&&v!==null)).map(rowToObject_);}
-function rowValues_(item){return SHEET_COLUMNS.map(k=>k.startsWith('Fecha_')&&InventoryContract.has(item[k])?new Date(InventoryContract.date(item[k])):(item[k]??''));}
+function rowToObject_(row, spec){
+  const target=spec||layoutSpec_(SHEET_LAYOUT);
+  const obj=Object.fromEntries(target.columns.map((k,i)=>[k,row[i]]));
+  if(target.version)obj.Schema_Version=target.version;
+  return InventoryContract.normalize(obj);
+}
+function readRowsAsObjects_(sh){validateHeaders_(sh);return sh.getLastRow()<2?[]:sh.getRange(2,1,sh.getLastRow()-1,SHEET_WIDTH).getValues().filter(r=>r.some(v=>v!==''&&v!==null)).map(r=>rowToObject_(r));}
+function rowValues_(item, spec){
+  const target=spec||layoutSpec_(SHEET_LAYOUT);
+  return target.columns.map(k=>k.startsWith('Fecha_')&&InventoryContract.has(item[k])?new Date(InventoryContract.date(item[k])):(item[k]??''));
+}
 function findRowInSheet_(sh,p,rows){
   const sku=InventoryContract.identity(p.sku||p.SKU),bar=InventoryContract.identity(p.barcode||p.codigoBarras||p.Codigo_Barras);
   const war=InventoryContract.identity(p.almacen||p.warehouse||p.Almacen);
@@ -583,12 +604,12 @@ function validateJustificationStage_(item,p){
   if(!String(p.comentarioJustificacion||p.justification||'').trim())throw new Error('Explique el resultado CUADRA o NO CUADRA.');
 }
 function upsertCount_(p,batch){
-  if(SHEET_LAYOUT===InventoryContract.weeklyVersion&&p.schemaVersion!==SHEET_LAYOUT)throw new Error('Actualice la appweb para usar semanales de 44 columnas.');
+  if(InventoryContract.isWeeklyLayout(SHEET_LAYOUT)&&p.schemaVersion!==SHEET_LAYOUT)throw new Error('Actualice la appweb para usar el modelo mensual de 44 columnas.');
   if(!p.sku&&!p.SKU&&!p.barcode&&!p.Codigo_Barras)throw new Error('Falta SKU o código de barras');
   const sh=batch?.sheet||getCenterSheet_(p.center||p.centro);
   let found=findRowInSheet_(sh,p,batch?.rows),created=false,original;
   if(!found){
-    if(SHEET_LAYOUT===InventoryContract.weeklyVersion)throw new Error('El producto debe existir en el maestro semanal; distribuya primero BD_BASE.');
+    if(InventoryContract.isWeeklyLayout(SHEET_LAYOUT))throw new Error('El producto debe existir en el maestro; distribuya primero BD_BASE.');
     if(p.action==='saveJustification'||(String(p.type).toUpperCase()!=='BARRIDO'&&p.allowNewItem!==true))throw new Error('Ítem no encontrado');
     if(!p.almacen&&!p.warehouse&&!p.Almacen)throw new Error('Falta almacén');
     original={SKU:p.sku||p.SKU,Codigo_Barras:p.barcode||p.Codigo_Barras||p.sku,Descripcion:p.descripcion||p.Descripcion||'',
@@ -598,7 +619,7 @@ function upsertCount_(p,batch){
   }else original=rowToObject_(found.row);
   if(p.action==='saveJustification'||[p.isCuadra,p.corroboracion,p.corroboration,p.estadoJustificacion,p.estadoJustificacion2].some(InventoryContract.has)){
     validateJustificationStage_(original,p);
-    p={...p,originalStockSistema:SHEET_LAYOUT===InventoryContract.weeklyVersion?original.Stock_Sistema:originalStock_(p,original)};
+    p={...p,originalStockSistema:InventoryContract.isWeeklyLayout(SHEET_LAYOUT)?original.Stock_Sistema:originalStock_(p,original)};
   }
   const item=InventoryContract.update(original,p);
   // Validate/save evidence first. A failed photo must not leave an unconfirmed stock write.
@@ -609,8 +630,8 @@ function upsertCount_(p,batch){
   else {sh.getRange(found.rowNumber,5,1,2).setValues([[item.Ubicacion_1||'',item.Ubicacion_2||'']]);
     // G (Sobrestock) is written only when the add-location window sends it.
     if(COL.Sobrestock&&InventoryContract.has(p.sobrestock))sh.getRange(found.rowNumber,COL.Sobrestock,1,1).setValues([[item.Sobrestock]]);
-    // Weekly writes start at M (Cantidad Física Final): L (Stock Sistema) is never rewritten.
-    const first=SHEET_LAYOUT===InventoryContract.weeklyVersion?COL.Cantidad_Fisica_Final:11;
+    // Writes start at M (Diferencia Final): L (Stock Sistema) is never rewritten.
+    const first=InventoryContract.isWeeklyLayout(SHEET_LAYOUT)?13:11;
     sh.getRange(found.rowNumber,first,1,SHEET_WIDTH-first+1).setValues([rowValues_(item).slice(first-1)]);}
   if(batch){if(created)batch.rows.push(rowValues_(item));else batch.rows[found.rowNumber-2]=rowValues_(item);}
   return {center:p.center,row:found.rowNumber,sku:item.SKU,isNewItem:created,item,stockSistemaReescrito:item.Stock_Sistema,photoSaved,justPhotoSaved};
@@ -665,10 +686,10 @@ function manifestFor_(p,sh,items){
     skuCount:new Set(items.map(it=>it.SKU)).size,membershipHash:hash_(JSON.stringify(members)),members};
 }
 function createFinalFile_(p){
-  if(SHEET_LAYOUT===InventoryContract.weeklyVersion&&p.schemaVersion!==SHEET_LAYOUT)throw new Error('El cierre requiere la appweb de semanales de 44 columnas.');
+  if(InventoryContract.isWeeklyLayout(SHEET_LAYOUT)&&p.schemaVersion!==SHEET_LAYOUT)throw new Error('El cierre requiere la appweb actualizada al modelo mensual de 44 columnas.');
   const record=p.driveRecord||{},items=(record.items||p.items||[]).map(item=>{
-    if(SHEET_LAYOUT===InventoryContract.weeklyVersion&&!InventoryContract.isWeekly(item))throw new Error('Fila de cierre sin esquema semanal confirmado.');
-    return InventoryContract.finalItem(item);
+    if(InventoryContract.isWeeklyLayout(SHEET_LAYOUT)&&!InventoryContract.isWeekly(item))throw new Error('Fila de cierre sin esquema confirmado.');
+    return InventoryContract.finalItem(item,SHEET_LAYOUT);
   });
   if(!items.length)throw new Error('No se puede crear un cierre vacío');
   getCenterSheet_(p.center);
@@ -705,7 +726,7 @@ function createFinalFile_(p){
     if(sh.getLastRow()>1)sh.getRange(2,1,sh.getLastRow()-1,SHEET_WIDTH).clearContent();
     sh.getRange(1,1,1,SHEET_WIDTH).setValues([DEFAULT_HEADERS]);
     SHEET_COLUMNS.map((key,i)=>/^(Stock_|Cantidad_|Reconteo|Malestado_|Mal_estado|Diferencia|Costo_)/.test(key)?i+1:null).filter(Boolean).forEach(c=>sh.getRange(2,c,items.length,1).setNumberFormat('0.##########'));
-    sh.getRange(2,1,items.length,SHEET_WIDTH).setValues(items.map(rowValues_));
+    sh.getRange(2,1,items.length,SHEET_WIDTH).setValues(items.map(r=>rowValues_(r)));
     if(sh.getMaxColumns()>SHEET_WIDTH)sh.deleteColumns(SHEET_WIDTH+1,sh.getMaxColumns()-SHEET_WIDTH);
     const manifest=manifestFor_(p,sh,items),summary={...manifest};delete summary.members;
     const meta=ss.insertSheet('__INVENTORY_MANIFEST');
@@ -804,8 +825,9 @@ function readFinalInventory_(p){
     if(!/^\d{4}$/.test(String(p.center||'')))throw new Error('Cierre antiguo: indique el centro exacto');
     const legacy=p.gid!==undefined?ss.getSheets().find(s=>String(s.getSheetId())===String(p.gid)):ss.getSheetByName(String(p.center));
     if(!legacy||legacy.getName()!==String(p.center))throw new Error('La pestaña no corresponde al centro');
-    validateHeaders_(legacy);
-    return {schemaVersion:SHEET_LAYOUT,headers:DEFAULT_HEADERS,rows:legacy.getLastRow()>1?legacy.getRange(2,1,legacy.getLastRow()-1,SHEET_WIDTH).getValues():[],
+    const legacySpec=layoutSpec_(null);
+    validateHeaders_(legacy,legacySpec);
+    return {schemaVersion:null,headers:legacySpec.headers,rows:legacy.getLastRow()>1?legacy.getRange(2,1,legacy.getLastRow()-1,legacySpec.width).getValues():[],
       manifest:null,legacy:true,sheetName:legacy.getName(),gid:legacy.getSheetId(),spreadsheetId:id,
       spreadsheetTimeZone:ss.getSpreadsheetTimeZone(),modifiedAt:file.getLastUpdated().toISOString()};
   }
@@ -813,12 +835,13 @@ function readFinalInventory_(p){
   if(p.center&&String(p.center)!==String(manifest.center))throw new Error('Centro incorrecto');
   if(p.gid!==undefined&&String(p.gid)!==String(manifest.gid))throw new Error('Pestaña incorrecta');
   const sh=ss.getSheets().find(s=>s.getSheetId()===Number(manifest.gid));if(!sh)throw new Error('Pestaña del cierre ausente');
-  validateHeaders_(sh);
-  const rows=sh.getLastRow()>1?sh.getRange(2,1,sh.getLastRow()-1,SHEET_WIDTH).getValues():[];
+  const spec=layoutSpec_(manifest.schemaVersion);
+  validateHeaders_(sh,spec);
+  const rows=sh.getLastRow()>1?sh.getRange(2,1,sh.getLastRow()-1,spec.width).getValues():[];
   manifest.members=meta.getLastRow()>1?meta.getRange(2,1,meta.getLastRow()-1,1).getValues().map(r=>r[0]):[];
-  const actual=rows.map(rowToObject_).map(InventoryContract.member).sort();
+  const actual=rows.map(r=>rowToObject_(r,spec)).map(InventoryContract.member).sort();
   if(actual.length!==manifest.itemCount||JSON.stringify(actual)!==JSON.stringify(manifest.members.slice().sort()))throw new Error('El contenido del cierre no coincide con su manifiesto');
-  return {schemaVersion:SHEET_LAYOUT,headers:DEFAULT_HEADERS,rows,manifest,sheetName:sh.getName(),gid:sh.getSheetId(),spreadsheetId:id,spreadsheetTimeZone:ss.getSpreadsheetTimeZone(),modifiedAt:file.getLastUpdated().toISOString()};
+  return {schemaVersion:spec.version||manifest.schemaVersion||null,headers:spec.headers,rows,manifest,sheetName:sh.getName(),gid:sh.getSheetId(),spreadsheetId:id,spreadsheetTimeZone:ss.getSpreadsheetTimeZone(),modifiedAt:file.getLastUpdated().toISOString()};
 }
 function getHistory_(type,center){
   const root=getRootFolderForType_(type),centers=[];
@@ -934,10 +957,10 @@ function limpiarHojasCentros(){
   if(asked.getSelectedButton()!==ui.Button.OK)return;
   const sheets=centerSheetsToClean_(ss,asked.getResponseText());
   // Validate every tab before any write: a tab with other headers stops the cleanup untouched.
-  sheets.forEach(validateHeaders_);
+  sheets.forEach(s=>validateHeaders_(s));
   const confirmed=ui.alert('Confirmar limpieza','Se borrarán todas las filas desde la fila 2 de: '+sheets.map(s=>s.getName()).join(', ')+'.\n'
     +'Se conservan encabezados y formato. BD_BASE y las pestañas ocultas no se tocan.\n'
-    +'Hágalo solo si esos centros no tienen un inventario semanal abierto: los conteos pendientes de llegar a la hoja ya no encontrarían su producto.\n\n¿Continuar?',ui.ButtonSet.YES_NO);
+    +'Hágalo solo si esos centros no tienen un inventario abierto: los conteos pendientes de llegar a la hoja ya no encontrarían su producto.\n\n¿Continuar?',ui.ButtonSet.YES_NO);
   if(confirmed!==ui.Button.YES)return;
   const lock=LockService.getScriptLock();lock.waitLock(25000);
   let cleared=0;
@@ -948,7 +971,7 @@ function limpiarHojasCentros(){
     });
     SpreadsheetApp.flush();
   }finally{lock.releaseLock();}
-  ui.alert('Limpieza terminada. Filas borradas: '+cleared+'. Cargue la semana con "Actualizar maestros desde BD_BASE".');
+  ui.alert('Limpieza terminada. Filas borradas: '+cleared+'. Cargue el maestro con "Actualizar maestros desde BD_BASE".');
 }
 function distribuirBaseACentros(){
   const lock=LockService.getScriptLock();lock.waitLock(25000);
@@ -989,7 +1012,7 @@ function distribuirBaseACentros(){
       if(repeated.length)throw new Error('Duplicados en BD_BASE, centro '+center+' (código, almacén y ubicación): '+repeated.slice(0,10).join(' '));
       const sh=ss.getSheetByName(center);if(!sh)return;
       validateHeaders_(sh);
-      if(sh.getLastRow()>1)sh.getRange(2,1,sh.getLastRow()-1,SHEET_WIDTH).getValues().forEach(rowToObject_);
+      if(sh.getLastRow()>1)sh.getRange(2,1,sh.getLastRow()-1,SHEET_WIDTH).getValues().forEach(r=>rowToObject_(r));
     });
     let skipped=0;
     Object.entries(groups).forEach(([center,incoming])=>{
@@ -1009,6 +1032,55 @@ function distribuirBaseACentros(){
     SpreadsheetApp.flush();
     SpreadsheetApp.getUi().alert('Maestros actualizados. Filas contadas conservadas: '+skipped);
   }finally{lock.releaseLock();}
+}
+
+// One time per spreadsheet: takes the center tabs from the previous order (M = Cantidad Física Final)
+// to this model. Columns are moved, not rewritten, so each value and format travels with its column.
+function reordenarColumnasModeloMensual(){
+  const ui=SpreadsheetApp.getUi(),ss=spreadsheet_(),previous=layoutSpec_(InventoryContract.weeklyVersion);
+  // Validate every tab before any change: a tab with other headers stops everything untouched.
+  const pending=ss.getSheets().filter(s=>/^\d{4}$/.test(s.getName())).filter(sh=>{
+    try{validateHeaders_(sh);return false;}catch(_){validateHeaders_(sh,previous);return true;}
+  });
+  if(!pending.length){ui.alert('Las hojas de centros ya tienen el modelo mensual. No se cambió nada.');return;}
+  const confirmed=ui.alert('Reordenar columnas','Se reordenarán las columnas de: '+pending.map(s=>s.getName()).join(', ')+'.\n'
+    +'Antes se guarda una copia de respaldo de todo el archivo en Drive. Los conteos y justificaciones se conservan.\n'
+    +'Nadie debe estar contando mientras se ejecuta.\n\n¿Continuar?',ui.ButtonSet.YES_NO);
+  if(confirmed!==ui.Button.YES)return;
+  const lock=LockService.getScriptLock();lock.waitLock(25000);
+  let backup;
+  try{
+    const before=key=>previous.columns.indexOf(key);
+    // M changes meaning (final quantity -> final difference); every value is computed before moving anything.
+    const plans=pending.map(sh=>{
+      const rows=sh.getLastRow()>1?sh.getRange(2,1,sh.getLastRow()-1,SHEET_WIDTH).getValues():[];
+      return {sh,differences:rows.map(r=>{
+        const final=r[before('Cantidad_Fisica_Final')];
+        return [InventoryContract.has(final)?InventoryContract.number(final,'Cantidad Fisica Final en '+sh.getName())
+          -InventoryContract.number(r[before('Stock_Sistema')],'Stock Sistema en '+sh.getName()):''];
+      })};
+    });
+    const stamp=Utilities.formatDate(new Date(),Session.getScriptTimeZone()||'America/La_Paz','yyyyMMdd_HHmmss');
+    const source=DriveApp.getFileById(ss.getId());
+    backup=source.makeCopy(source.getName()+' - respaldo antes de reordenar '+stamp).getName();
+    plans.forEach(({sh,differences})=>{
+      const order=previous.columns.map(key=>key==='Cantidad_Fisica_Final'?'Diferencia_Neta_Final':key);
+      SHEET_COLUMNS.forEach((key,target)=>{
+        const current=order.indexOf(key);
+        if(current===target)return;
+        sh.moveColumns(sh.getRange(1,current+1,sh.getMaxRows(),1),target+1);
+        order.splice(target,0,order.splice(current,1)[0]);
+      });
+      sh.getRange(1,1,1,SHEET_WIDTH).setValues([DEFAULT_HEADERS]);
+      if(differences.length){
+        const m=sh.getRange(2,COL.Diferencia_Neta_Final,differences.length,1);
+        m.setNumberFormat('0.##########');m.setValues(differences);
+      }
+      validateHeaders_(sh);
+    });
+    SpreadsheetApp.flush();
+  }finally{lock.releaseLock();}
+  ui.alert('Columnas reordenadas en '+pending.length+' hojas. Respaldo en Drive: '+backup);
 }
 
 function originalStock_(p,item){

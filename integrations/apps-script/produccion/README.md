@@ -16,10 +16,11 @@ Para publicar: pegar el archivo completo en el proyecto de Apps Script, guardar 
 
 ## Semanales (`InventoryWebhookSemanales.gs`)
 
-Copia del webhook semanal desplegado (commit base 2c68670), con estos cambios:
+Lo usan **Semanales y Cíclicos** con el mismo modelo de columnas que Lubricantes. Cambios acumulados:
 
-- **44 columnas A:AR** para coincidir con las hojas de SEMANALES NIBOL MULTIMARCAS: nueva columna G `Sobrestock` (ubicación de sobrestock; se conserva y nunca se escribe ni cuenta para el ERU). El almacén y BD_BASE se ubican por nombre de columna.
-- **Stock Sistema (L) fijo.** Las escrituras empiezan en M (Cantidad Física Final). CUADRA calcula sola la compensación para que M = L; NO CUADRA guarda la cantidad parcial que escriba el encargado en Cant. Justificada.
+- **Modelo mensual (`LUBRICANTES_44_V1`).** `M` Diferencia Final, `N:T` 1er conteo, `U:Z` reconteo 1, `AA:AF` justificación 1, `AG:AL` reconteo 2 y `AM:AR` justificación final. El menú **📦 Inventarios → Reordenar columnas al modelo mensual** se ejecuta una sola vez por planilla: guarda un respaldo en Drive y mueve las columnas con sus datos. Los cierres anteriores se siguen leyendo; volver a cerrar uno de ellos crea un archivo nuevo.
+- **44 columnas A:AR**: columna G `Sobrestock` (ubicación de sobrestock; se conserva y nunca se escribe ni cuenta para el ERU). El almacén y BD_BASE se ubican por nombre de columna.
+- **Stock Sistema (L) fijo.** Las escrituras empiezan en M (Diferencia Final). CUADRA calcula sola la compensación para que M quede en 0; NO CUADRA guarda la cantidad parcial que escriba el encargado en Cant. Justificada.
 - **Recierre en el mismo archivo**, igual que en cíclicos.
 - **Limpiar hojas de centros** (menú 📦 Inventarios). Pide un código de centro o `TODOS`, confirma y borra las filas desde la 2; conserva encabezados y formato, y no toca `BD_BASE` ni las pestañas ocultas. Si una pestaña tiene otros encabezados, se detiene sin borrar. Usar solo sin inventarios semanales abiertos en esos centros; después cargar la semana con "Actualizar maestros desde BD_BASE".
 - Contrato sincronizado con `src/services/inventoryContract.js` (incluye la lectura de fechas d/M/aaaa de Sheets).
@@ -28,13 +29,21 @@ Ver [docs/semanales-44-columnas.md](../../../docs/semanales-44-columnas.md).
 
 ## Lubricantes (MENSUAL)
 
-El archivo **MENSUALES NIBOL MULTIMARCAS** usa su propio script `InventoryWebhookLubricantes.gs` (`LUBRICANTES_44_V1`), con las 44 columnas reorganizadas: `M` guarda `Diferencia Final` (`Cantidad Física Final - Stock Sistema`), `N:T` 1er Conteo, `U:Z` Reconteo 1, `AA:AF` Justificación 1, `AG:AL` Reconteo 2 y `AM:AR` Justificación Final. La appweb envía `LUBRICANTES_44_V1` para `MENSUAL` (`schemaVersionForType` en el contrato) y conserva compatibilidad de lectura con los cierres anteriores (`WEEKLY_44_V1` y 40 columnas). Las reglas propias de semanales, como la confiabilidad de contadores, siguen solo para `SEMANAL`.
+El archivo **MENSUALES NIBOL MULTIMARCAS** usa su propio script `InventoryWebhookLubricantes.gs` (`LUBRICANTES_44_V1`), con las 44 columnas reorganizadas: `M` guarda `Diferencia Final` (`Cantidad Física Final - Stock Sistema`), `N:T` 1er Conteo, `U:Z` Reconteo 1, `AA:AF` Justificación 1, `AG:AL` Reconteo 2 y `AM:AR` Justificación Final. La appweb envía `LUBRICANTES_44_V1` para `MENSUAL`, `SEMANAL` y `CICLICO` (`schemaVersionForType` en el contrato) y conserva compatibilidad de lectura con los cierres anteriores (`WEEKLY_44_V1` y 40 columnas). Las reglas propias de semanales, como la confiabilidad de contadores, siguen solo para `SEMANAL`.
 
 Los cierres de Lubricantes se guardan en la carpeta **Finalizados Lubricantes** (`1uGPsBz620T_wYXQB0IFlxFjc93fnVeo7`). En el proyecto de Apps Script de Lubricantes, la propiedad `ROOT_MENSUAL` debe tener ese ID; sin ella el cierre falla con "Falta ROOT_MENSUAL".
 
-## Cíclicos en 44 columnas
+## Paso de Semanales y Cíclicos al modelo mensual
 
-Desde el 2026-11-23 la planilla de **Cíclicos** también tiene las 44 columnas A:AR y corre `InventoryWebhookSemanales.gs`. La appweb envía el esquema de 44 columnas para `CICLICO` (`usesWeeklySchema`), igual que para `MENSUAL`; las reglas propias de semanales siguen solo para `SEMANAL`. `InventoryWebhook.gs` (40 columnas) queda como referencia del despliegue anterior. Un inventario cíclico abierto antes del cambio tiene ítems de 40 columnas: hay que pulsar **Sincronizar** en ese inventario (envía primero los conteos pendientes y luego trae las filas de 44 columnas) antes de seguir contando, justificando o cerrar. Los cierres ya hechos con 40 columnas se siguen leyendo por su manifiesto.
+1. Elegir un momento en que nadie esté contando ni justificando.
+2. Publicar la appweb con estos cambios.
+3. En los proyectos Apps Script de **SEMANALES NIBOL MULTIMARCAS** y de **CICLICOS NIBOL MULTIMARCAS**, reemplazar el código por el contenido completo de `produccion/InventoryWebhookSemanales.gs`, guardar y crear una **nueva versión** de la implementación existente (se conserva la URL `/exec`).
+4. Recargar cada planilla y ejecutar una sola vez **📦 Inventarios → Reordenar columnas al modelo mensual**. Antes de mover nada guarda una copia de respaldo del archivo en Drive.
+5. Comprobar con **📦 Inventarios → Verificar columnas**.
+
+Entre los pasos 2 y 4 los conteos se rechazan sin escribir nada en las hojas. Una justificación hecha en ese intervalo queda guardada en la app pero no en la hoja: al terminar, justificar un ítem de prueba y mirar la hoja.
+
+`InventoryWebhook.gs` (40 columnas) queda como referencia del despliegue anterior.
 
 ## Barrido (`BarridoWebhook.gs`)
 

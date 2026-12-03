@@ -22,7 +22,7 @@ function gasService(reply = () => ({success:true})) {
   finally { for (const name of [service, ...Object.keys(stubs)]) delete require.cache[name]; }
 }
 
-function lubricantesFixture() {
+function lubricantesFixture(script = 'InventoryWebhookLubricantes.gs') {
   const files = new Map(), books = new Map();
   let serial = 0;
   const iterator = values => { let i = 0; return {hasNext:() => i < values.length, next:() => values[i++]}; };
@@ -71,7 +71,7 @@ function lubricantesFixture() {
     SpreadsheetApp:{openById:id => books.get(id), flush() {}, getUi:() => ({alert() {}})},
     LockService:{getScriptLock:() => ({waitLock() {}, releaseLock() {}})},
     DriveApp:{getFileById:id => { const f = files.get(id); if (!f) throw new Error('No existe'); return f; }}});
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../integrations/apps-script/produccion/InventoryWebhookLubricantes.gs'), 'utf8'), context);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../integrations/apps-script/produccion', script), 'utf8'), context);
   const headers = USER_LUBRICANTES_HEADER_CSV.split(',');
   const master = book('MASTER', [sheet('1300', 11, [headers]), sheet('BD_BASE', 12, [['x']])]);
   file('MASTER', 'MENSUALES NIBOL MULTIMARCAS', false);
@@ -87,7 +87,7 @@ function lubricantesFixture() {
 const lubricantesRow = contract.lubricantesColumns.map(key => ({SKU:'JD_TY26812', Descripcion:'ACEITE GL5', Ubicacion:'LUBRICANTE',
   Almacen:'CD01', Costo_Unitario:228.28, Stock_Sistema:219})[key] ?? '');
 
-test('Lubricantes (MENSUAL) uses its 44-column LUBRICANTES_44_V1 layout while Semanales and Cíclicos keep WEEKLY_44_V1', () => {
+test('Mensual, Semanales and Cíclicos share the 44-column LUBRICANTES_44_V1 layout', () => {
   assert.equal(contract.usesWeeklySchema('MENSUAL'), true);
   assert.equal(contract.usesWeeklySchema('mensuales'), true);
   assert.equal(contract.usesWeeklySchema('SEMANAL'), true);
@@ -97,8 +97,8 @@ test('Lubricantes (MENSUAL) uses its 44-column LUBRICANTES_44_V1 layout while Se
   assert.equal(contract.isWeeklyType('MENSUAL'), false, 'Weekly-only rules stay for Semanales');
   assert.equal(contract.schemaVersionForType('MENSUAL'), contract.lubricantesVersion);
   assert.equal(contract.schemaVersionForType('MENSUALES'), contract.lubricantesVersion);
-  assert.equal(contract.schemaVersionForType('SEMANAL'), contract.weeklyVersion);
-  assert.equal(contract.schemaVersionForType('CICLICO'), contract.weeklyVersion);
+  assert.equal(contract.schemaVersionForType('SEMANAL'), contract.lubricantesVersion);
+  assert.equal(contract.schemaVersionForType('CICLICO'), contract.lubricantesVersion);
   assert.equal(contract.schemaVersionForType('BARRIDO'), null);
   assert.equal(contract.lubricantesColumns.length, 44);
   assert.equal(contract.lubricantesHeaders.length, 44);
@@ -118,14 +118,16 @@ test('Lubricantes reads the center sheet with the 44 Lubricantes columns', async
   assert.equal(item.Stock_Sistema, 219);
 });
 
-test('Lubricantes refuses an Apps Script that still answers with WEEKLY_44_V1 or 40 columns', async () => {
-  const legacy = gasService(() => ({success:true, items:[]}));
-  await assert.rejects(legacy.gas.fetchProductsFromScript('MENSUAL', '1120'), /Lubricantes/);
-  const oldWeekly = gasService(() => ({success:true, schemaVersion:contract.weeklyVersion, items:[]}));
-  await assert.rejects(oldWeekly.gas.fetchProductsFromScript('MENSUAL', '1120'), /Lubricantes/);
+test('an Apps Script that still answers with WEEKLY_44_V1 or 40 columns is refused', async () => {
+  for (const type of ['MENSUAL', 'SEMANAL', 'CICLICO']) {
+    const legacy = gasService(() => ({success:true, items:[]}));
+    await assert.rejects(legacy.gas.fetchProductsFromScript(type, '1120'), /modelo mensual/);
+    const oldWeekly = gasService(() => ({success:true, schemaVersion:contract.weeklyVersion, items:[]}));
+    await assert.rejects(oldWeekly.gas.fetchProductsFromScript(type, '1120'), /modelo mensual/);
+  }
 });
 
-test('Lubricantes writes declare LUBRICANTES_44_V1; Semanales and Cíclicos declare WEEKLY_44_V1; Barrido declares none', async () => {
+test('Lubricantes writes declare LUBRICANTES_44_V1; so do Semanales and Cíclicos; Barrido declares none', async () => {
   const {gas, requests} = gasService();
   await gas.upsertCountToGAS('MENSUAL', {center:'1120', sku:'JD_TY26812', almacen:'CD01', location:'LUBRICANTE'});
   await gas.batchUpsertCountsToGAS('MENSUAL', {center:'1120', updates:[]});
@@ -136,7 +138,7 @@ test('Lubricantes writes declare LUBRICANTES_44_V1; Semanales and Cíclicos decl
     contract.lubricantesVersion,
     contract.lubricantesVersion,
     contract.lubricantesVersion,
-    contract.weeklyVersion,
+    contract.lubricantesVersion,
     undefined
   ]);
 });
@@ -208,8 +210,9 @@ test('InventoryWebhookLubricantes.gs validates the exact user headers, distribut
   assert.equal(parsed[0].Cantidad_Justificada_2, 1);
 });
 
-test('InventoryWebhookLubricantes.gs still reads historical WEEKLY_44_V1 closures in Drive without header errors', () => {
-  const f = lubricantesFixture();
+for (const script of ['InventoryWebhookLubricantes.gs', 'InventoryWebhookSemanales.gs'])
+test(`${script} still reads historical WEEKLY_44_V1 closures in Drive without header errors`, () => {
+  const f = lubricantesFixture(script);
   const weeklyItem = contract.normalize({
     Schema_Version:contract.weeklyVersion, SKU:'JD_OLD', Almacen:'CD01', Ubicacion:'1A01001A01',
     Stock_Sistema:5, Costo_Unitario:10, Stock_Buen_Estado:5, Mal_estado:0, Fecha_Ultimo_Conteo:'2026-11-15T10:00:00.000Z'

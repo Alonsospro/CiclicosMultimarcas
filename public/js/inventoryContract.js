@@ -2,8 +2,9 @@
 const InventoryContract = (() => {
   const columns = ["SKU","Codigo_Barras","Descripcion","Ubicacion","Ubicacion_1","Ubicacion_2","Almacen","Clasificacion_ABC","Unidad","Costo_Unitario","Stock_Sistema","Stock_Total","Stock_Buen_Estado","Mal_estado","Diferencia","Costo_Diferencia","Fecha_Ultimo_Conteo","Responsable","Fecha_Primera_Justificacion","Estado","Razon","Comentario_Justificacion","Responsable_Justificacion","Fecha_Reconteo","Stock_Total_Reconteo","Reconteo","Malestado_Reconteo","Diferencia_Final","Costo_Diferencia_Final","Fecha_Justificacion_2","Estado_Justificacion_2","Razon_Justificacion_2","Comentario_Justificacion_2","Responsable_Justificacion_2","Fecha_Reconteo_2","Stock_Total_Reconteo_2","Reconteo_2","Malestado_Reconteo_2","Diferencia_Final_2","Costo_Diferencia_Final_2"];
   const has = v => v !== undefined && v !== null && String(v).trim() !== '';
-  // Weekly sheets (44 columns A:AR): G holds the overstock location, L the system stock
-  // as the immutable starting point and M the reconciled final physical quantity.
+  // 44-column sheets (A:AR): G holds the overstock location and L the system stock as the
+  // immutable starting point. weeklyColumns is the previous order (M = final physical quantity),
+  // kept to read the closures and rows written with it.
   const weeklyVersion = 'WEEKLY_44_V1';
   const lubricantesVersion = 'LUBRICANTES_44_V1';
   const weeklyVersions = [weeklyVersion, 'WEEKLY_43_V1', lubricantesVersion];
@@ -18,7 +19,7 @@ const InventoryContract = (() => {
     'Fecha de Justificacion 2','Estado de Jutificacion 2','Razon Justificacion 2','Comentario Justificacion 2',
     'Responsable Justificacion 2','Cant. Justificada 2','Fecha Reconteo 2','Total Reconteo 2','Reconteo B/E 2',
     'Reconteo M/E 2','Diferencia Reconteo 2','Costo Diferencia Reconteo 2'];
-  // Lubricantes (MENSUAL): 44 columns A:AR. M holds the reconciled net difference (Diferencia Final),
+  // Current model for Mensual (lubricantes), Semanal and Cíclico: M holds the reconciled net difference (Diferencia Final),
   // followed by 1er Conteo (N:T), Reconteo 1 (U:Z), Justificación 1 (AA:AF), Reconteo 2 (AG:AL) and Justificación Final (AM:AR).
   const lubricantesColumns = [
     ...weeklyMasterColumns,
@@ -42,9 +43,9 @@ const InventoryContract = (() => {
   const isWeeklyLayout = layout => weeklyVersions.includes(layout);
   const isWeeklyType = type => ['SEMANAL','SEMANALES'].includes(String(type || '').trim().toUpperCase());
   const isLubricantesType = type => ['MENSUAL','MENSUALES'].includes(String(type || '').trim().toUpperCase());
-  // Lubricantes (stored as MENSUAL) and Cíclicos also use 44-column sheets; their old closures keep 40 columns.
+  // Semanal, Mensual (lubricantes) and Cíclico share one 44-column model; old closures keep their own layout.
   const usesWeeklySchema = type => isWeeklyType(type) || isLubricantesType(type) || ['CICLICO','CICLICOS'].includes(String(type || '').trim().toUpperCase());
-  const schemaVersionForType = type => isLubricantesType(type) ? lubricantesVersion : (usesWeeklySchema(type) ? weeklyVersion : null);
+  const schemaVersionForType = type => usesWeeklySchema(type) ? lubricantesVersion : null;
   const columnsForSchema = schema => schema === lubricantesVersion ? lubricantesColumns : (weeklyVersions.includes(schema) ? weeklyColumns : columns);
   const headersForSchema = schema => schema === lubricantesVersion ? lubricantesHeaders : (weeklyVersions.includes(schema) ? weeklyHeaders : columns);
   const first = (...v) => v.find(has);

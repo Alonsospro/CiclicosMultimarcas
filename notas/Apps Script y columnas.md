@@ -11,48 +11,35 @@ Los que se pegan en Apps Script están en `integrations/apps-script/produccion/`
 
 | Tipo | Script | Esquema | La app lo llama con |
 | --- | --- | --- | --- |
-| Cíclico | `InventoryWebhookSemanales.gs` | `WEEKLY_44_V1` | `CICLICOS_URL` |
-| Semanal | `InventoryWebhookSemanales.gs` | `WEEKLY_44_V1` | `SEMANALES_URL` |
+| Cíclico | `InventoryWebhookSemanales.gs` | `LUBRICANTES_44_V1` | `CICLICOS_URL` |
+| Semanal | `InventoryWebhookSemanales.gs` | `LUBRICANTES_44_V1` | `SEMANALES_URL` |
 | Mensual (lubricantes) | `InventoryWebhookLubricantes.gs` | `LUBRICANTES_44_V1` | `MENSUALES_URL` |
 | Barrido | `BarridoWebhook.gs` | 44 columnas | `BARRIDO_URL` |
 
-Cíclicos y semanales usan el mismo código, pero cada uno tiene su propia dirección.
+Cíclicos y semanales usan el mismo código, pero cada uno tiene su propia dirección. Los tres tipos comparten el modelo de columnas de lubricantes (el nombre interno `LUBRICANTES_44_V1` se mantiene).
 
 > [!warning] No publicar los otros scripts
 > Los de la raíz de `integrations/apps-script/` y `produccion/InventoryWebhook.gs` (40 columnas) no son los vigentes. Los de la raíz rechazan la justificación posterior a un reconteo directo.
 
-## Columnas A:K (iguales en ambos esquemas)
+## Columnas A:K
 
 `A` SKU · `B` Código de barras · `C` Descripción · `D` Ubicación · `E` Ubicación 1 · `F` Ubicación 2 · `G` Sobrestock · `H` Almacén · `I` Clasificación ABC · `J` Unidad · `K` Costo unitario
 
-`L` es **Stock Sistema** en ambos y los conteos y justificaciones no la reescriben.
+`L` es **Stock Sistema** y los conteos y justificaciones no la reescriben.
 
-## Cíclicos y semanales (`WEEKLY_44_V1`)
-
-| Columnas | Contenido |
-| --- | --- |
-| M | Cantidad física final (último total + compensaciones) |
-| N, O, P | Total, buen estado y mal estado del primer conteo |
-| Q, R | Diferencia y costo del primer conteo |
-| S, T | Fecha y responsable del conteo |
-| U:Z | Justificación 1: fecha, estado, razón, comentario, responsable y cantidad |
-| AA:AF | Reconteo 1: fecha, total, buen estado, mal estado, diferencia y costo |
-| AG:AL | Justificación 2 |
-| AM:AR | Reconteo 2 |
-
-## Lubricantes (`LUBRICANTES_44_V1`)
+## Cíclicos, semanales y lubricantes (modelo mensual)
 
 | Columnas | Contenido |
 | --- | --- |
-| M | Diferencia final |
-| N:T | Primer conteo |
-| U:Z | Reconteo 1 |
-| AA:AF | Justificación 1 |
+| M | Diferencia final (cantidad física final − Stock Sistema) |
+| N:T | Primer conteo: total, buen estado, mal estado, diferencia, costo, fecha y responsable |
+| U:Z | Reconteo 1: fecha, total, buen estado, mal estado, diferencia y costo |
+| AA:AF | Justificación 1: fecha, estado, razón, comentario, responsable y cantidad |
 | AG:AL | Reconteo 2 |
 | AM:AR | Justificación final |
 
-> [!important] Mismas letras, distinto contenido
-> De la columna M en adelante los dos esquemas **no** coinciden. No copiar fórmulas ni filtros de uno al otro.
+> [!important] Orden anterior
+> Los cierres de semanales y cíclicos hechos con `WEEKLY_44_V1` (M = cantidad física final) se siguen leyendo. Sus fórmulas y filtros por letra no sirven para el modelo mensual.
 
 Como las diferencias se recuentan antes de justificar, lo habitual es que se llene la **segunda** justificación y la primera quede vacía. Ver [[Flujo de conteo y reconteo]].
 
@@ -93,5 +80,7 @@ Se configuran en cada proyecto de Apps Script. Los valores no se guardan en el r
 
 ## Pendiente
 
+- [ ] Pegar el script nuevo en semanales y cíclicos y reordenar sus columnas (ver [[semanales-44-columnas|los pasos]]).
+- [ ] Rehacer las fórmulas de la pestaña `Reporte` de semanales y cíclicos.
 - [ ] Confirmar qué versión de cada script está publicada hoy.
 - [ ] [[integrations/apps-script/README|La guía de integración]] describe el esquema anterior de 40 columnas.

@@ -78,11 +78,11 @@ const contract = require('../src/services/inventoryContract');
 
 for (const script of ['InventoryWebhook.gs', 'InventoryWebhookSemanales.gs']) {
   const weekly = script.includes('Semanales'), type = weekly ? 'SEMANALES' : 'CICLICO';
-  const row = (sku, qty) => ({...(weekly ? {Schema_Version:contract.weeklyVersion, Sobrestock:'9Z99999Z99'} : {}),
+  const row = (sku, qty) => ({...(weekly ? {Schema_Version:contract.lubricantesVersion, Sobrestock:'9Z99999Z99'} : {}),
     SKU:sku, Almacen:'RVO6', Ubicacion:'1A01002C00', Costo_Unitario:10, Stock_Sistema:5,
     Stock_Buen_Estado:qty, Mal_estado:0, Stock_Total:qty, Fecha_Ultimo_Conteo:'2026-10-12T16:00:00.000Z'});
   const close = (f, operationId, items, extra = {}, inventoryId = 'INV-' + type + '-5100-1') => f.context.createFinalFile_({
-    type, center:'5100', operationId, ...(weekly ? {schemaVersion:contract.weeklyVersion} : {}),
+    type, center:'5100', operationId, ...(weekly ? {schemaVersion:contract.lubricantesVersion} : {}),
     driveRecord:{inventoryId, items, justifications:[{sku:items[0].SKU, round:1, justification:'Ok'}]}, ...extra});
 
   test(`production ${script}: a reclosure rewrites the same final file, keeps hidden sheets consistent and logs revisions`, () => {
@@ -98,7 +98,7 @@ for (const script of ['InventoryWebhook.gs', 'InventoryWebhookSemanales.gs']) {
     const read = f.context.readFinalInventory_({spreadsheetId:first.fileId, center:'5100'});
     assert.equal(read.rows.filter(r => r[0]).length, 1, 'Rows of the previous closure are removed');
     assert.equal(read.manifest.itemCount, 1);
-    if (weekly) assert.equal(read.rows[0][contract.weeklyColumns.indexOf('Sobrestock')], '9Z99999Z99');
+    if (weekly) assert.equal(read.rows[0][contract.lubricantesColumns.indexOf('Sobrestock')], '9Z99999Z99');
     assert.equal(f.files.get(first.fileId).name, second.fileName);
     const description = JSON.parse(f.files.get(first.fileId).description);
     assert.deepEqual(description.revisions.map(r => [r.operationId, r.itemCount]), [['CLOSE-1', 2], ['CLOSE-2', 1]]);
@@ -131,7 +131,7 @@ for (const script of ['InventoryWebhook.gs', 'InventoryWebhookSemanales.gs']) {
 
 test('production weekly: BD_BASE fills the 44 columns by name and keeps a typed Sobrestock when BD_BASE has none', () => {
   const f = fixture({script:'InventoryWebhookSemanales.gs'});
-  const at = key => contract.weeklyColumns.indexOf(key);
+  const at = key => contract.lubricantesColumns.indexOf(key);
   const base = f.master.getSheetByName('BD_BASE');
   base.grid = [['codigo','descripcion','centro','almacen','Stock','Ubic','Valor','ClasificacionCentro'],
     ['JD_ADX14037','FILTRO DE AIRE','5100','CD01',8,'2B03012E00',120,'A']];
@@ -156,14 +156,14 @@ test('production weekly: BD_BASE fills the 44 columns by name and keeps a typed 
 
 test('production weekly: the current BD_BASE layout distributes to its centers without touching counted rows', () => {
   const f = fixture({script:'InventoryWebhookSemanales.gs'});
-  const at = key => contract.weeklyColumns.indexOf(key);
+  const at = key => contract.lubricantesColumns.indexOf(key);
   const base = f.master.getSheetByName('BD_BASE');
   base.grid = [['codigo','descripcion','tipoMat','centro','almacen','sector','Stock','Ubic','Valor','ClasificacionCentro','Marca','Total USD'],
     ['JD_N304196','TAPON','XARI',5100,'RJD0',11,14,'2A02037E10',54.42,'','JD',''],
     ['JD_19M8081','TORNILLO','XARI',5100,'RJD0',11,4,'2A05124C10',20.15,'A','JD',''],
     ['FO_CERO','SIN VALOR','XARI',1120,'RFO0',23,2,'2A01008C00',0,'','FO','']];
   const center = f.master.getSheetByName('5100');
-  const counted = Array(contract.weeklyColumns.length).fill('');
+  const counted = Array(contract.lubricantesColumns.length).fill('');
   Object.assign(counted, {[at('SKU')]:'JD_19M8081', [at('Ubicacion')]:'2A05124C10', [at('Almacen')]:'RJD0', [at('Costo_Unitario')]:20, [at('Stock_Sistema')]:3,
     [at('Stock_Total')]:3, [at('Stock_Buen_Estado')]:3, [at('Mal_estado')]:0});
   center.grid.push(counted);
