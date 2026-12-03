@@ -167,7 +167,7 @@ class MetricsService {
     return metricsSources.load(filters);
   }
 
-  async getDashboardMetrics({ type = 'TODOS', center = 'TODOS', inventoryId = 'TODOS', inventoryIds = [], period = 'TODO', month = null, startDate = null, endDate = null, forceRefresh = false, includeExcluded = false }) {
+  async getDashboardMetrics({ type = 'TODOS', center = 'TODOS', inventoryId = 'TODOS', inventoryIds = [], period = 'TODO', month = null, startDate = null, endDate = null, forceRefresh = false, includeExcluded = false, listOnly = false }) {
     if (forceRefresh) {
       this.invalidateCache({sources:true});
     }
@@ -191,7 +191,7 @@ class MetricsService {
     const cacheKey = `${cleanType}_${cleanCenter}_${cleanInventoryId}_${JSON.stringify(cleanInventoryIds)}_${cleanPeriod}_${creationMonth || ''}_${startDate || ''}_${endDate || ''}_${includeExcluded ? 'include-excluded' : 'default-exclusions'}`;
     const nowTs = Date.now();
     const cachedItem = metricsCalculationCache.get(cacheKey);
-    if (!forceRefresh && cachedItem && (nowTs - cachedItem.timestamp < METRICS_CALCULATION_CACHE_TTL)) {
+    if (!listOnly && !forceRefresh && cachedItem && (nowTs - cachedItem.timestamp < METRICS_CALCULATION_CACHE_TTL)) {
       return cachedItem.data;
     }
 
@@ -235,7 +235,7 @@ class MetricsService {
     const inventories = await this.getAllInventoriesData({type:cleanType, center:cleanCenter, inventoryId:cleanInventoryId, month:creationMonth,
       startDate:isValidDate(effectiveStartDate) ? effectiveStartDate.toISOString() : null,
       endDate:isValidDate(effectiveEndDate) ? effectiveEndDate.toISOString() : null,
-      refresh: forceRefresh, includeExcluded});
+      refresh: forceRefresh, includeExcluded, listOnly, inventoryIds: cleanInventoryIds});
     // The selector, consolidation and reports share the same set of parent inventories.
     const eligible = inventories.filter(inv => {
       if (inv.parentInventoryId || String(inv.inventoryId || inv.id || '').startsWith('REC-')) return false;
@@ -265,7 +265,7 @@ class MetricsService {
     if (cleanInventoryIds.length) {
       const matchedIds = new Set(selected.flatMap(inv => [inv.id, inv.inventoryId, inv.fileId].filter(Boolean).map(String)));
       cleanInventoryIds.filter(id => !matchedIds.has(id)).forEach(id => sourceDiagnostics.push({id,
-        center:cleanCenter, status:'unavailable', issues:['El inventario no está disponible para los filtros mensuales seleccionados.']}));
+        center:cleanCenter, status:'unavailable', issues:['El inventario no está disponible para los filtros seleccionados.']}));
     } else if (cleanInventoryId !== 'TODOS' && !selected.length) sourceDiagnostics.push({id:cleanInventoryId,
       center:cleanCenter, status:'unavailable', issues:[isGroupFilter ? `No se encontraron inventarios para el Grupo ${groupSuffix}.` : 'El inventario no está disponible para los filtros seleccionados.']});
     const discoveryIssues = inventories.discoveryIssues || [];
@@ -280,8 +280,10 @@ class MetricsService {
       totalItems:inv.totalItems ?? (inv.items || []).length, isHistory:!!inv.isHistory,
       aliases:inv.aliases || [], driveFileId:inv.driveFileId,
       groupId: getInventoryIdentifier(inv),
+      closureFiles: inv.closureFiles, membershipHash: inv.manifest?.membershipHash,
       spreadsheetUrl:inv.spreadsheetUrl || inv.driveUrl, previousSpreadsheetUrl:inv.previousSpreadsheetUrl, sourceValidation:inv.sourceValidation});
     const availableInventories = eligible.map(option).sort((a,b) => (Date.parse(b.createdAt)||0) - (Date.parse(a.createdAt)||0));
+    if (listOnly) return {listOnly:true, availableInventories, discoveryIssues};
 
     function calculateGroupSummary(groupInvs) {
       let totalUnits = 0;
@@ -458,7 +460,7 @@ class MetricsService {
       : (cleanInventoryIds.length > 1 && selected.length > 0
           ? {
               id: `SELECCION:${cleanInventoryIds.length}`,
-              name: `Selección mensual (${selected.length} inventarios)`,
+              name: `Selección ${creationMonth ? 'mensual ' : ''}(${selected.length} inventarios)`,
               center: cleanCenter !== 'TODOS' ? cleanCenter : 'Todos los centros',
               type: cleanType !== 'TODOS' ? cleanType : 'Cíclico',
               totalItems: selected.reduce((sum, inv) => sum + (inv.totalItems ?? (inv.items || []).length ?? 0), 0),
@@ -1995,9 +1997,9 @@ class MetricsService {
 
   // Monthly report: only the inventories selected for one creation month, with the same rules as the
   // dashboard's "Creados en un mes" filter so both always show the same figures.
-  async getMonthlyReport({ type = 'TODOS', center = 'TODOS', inventoryId = 'TODOS', inventoryIds = [], month, includeExcluded = false } = {}) {
+  async getMonthlyReport({ type = 'TODOS', center = 'TODOS', inventoryId = 'TODOS', inventoryIds = [], month, includeExcluded = false, listOnly = false } = {}) {
     if (!/^\d{4}-\d{2}$/.test(String(month || ''))) throw new Error('Mes inválido: use el formato AAAA-MM.');
-    const current = await this.getDashboardMetrics({ type, center, inventoryId, inventoryIds, period: 'MES_ESPECIFICO', month, includeExcluded });
+    const current = await this.getDashboardMetrics({ type, center, inventoryId, inventoryIds, period: 'MES_ESPECIFICO', month, includeExcluded, listOnly });
     return { month, type, center, inventoryId, inventoryIds, current };
   }
 

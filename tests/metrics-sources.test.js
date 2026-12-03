@@ -319,3 +319,34 @@ test('a closed inventory read from its final file keeps the name it was created 
   const metrics=await dashboard(f.service).getDashboardMetrics({type:'CICLICO',center:'5100',inventoryId:'INV'});
   assert.equal(metrics.selectedInventory.inventoryName,'CICLICO-5100-2026-10-20');
 });
+
+test('the list of inventories to choose from reads no spreadsheet',async()=>{
+  const f=sourceFixture({history:[{inventoryId:'INV-5100-1',type:'CICLICO',center:'5100',spreadsheetUrl:url}]});
+  const list=await dashboard(f.service).getDashboardMetrics({type:'CICLICO',center:'5100',listOnly:true});
+  assert.equal(list.availableInventories.length,1);
+  assert.equal(list.summary,undefined);
+  assert.equal(f.calls.filter(call=>call.kind==='read').length,0);
+  const report=await dashboard(f.service).getDashboardMetrics({type:'CICLICO',center:'5100'});
+  assert.equal(report.summary.totalInventories,1);
+  assert.equal(f.calls.filter(call=>call.kind==='read').length,1);
+});
+
+test('the monthly selection lists its inventories without reading spreadsheets',async()=>{
+  const f=sourceFixture({history:[{inventoryId:'INV-5100-1',type:'CICLICO',center:'5100',spreadsheetUrl:url,closedAt:'2026-10-20T12:00:00.000Z'}]});
+  const month=await dashboard(f.service).getMonthlyReport({month:'2026-10',listOnly:true,includeExcluded:true});
+  assert.equal(month.current.availableInventories.length,1);
+  assert.equal(f.calls.filter(call=>call.kind==='read').length,0);
+});
+
+test('a hand-picked selection reads and consolidates only what was checked',async()=>{
+  const closure=(number,day)=>({inventoryId:`INV-5100-${number}`,type:'CICLICO',center:'5100',closedAt:`2026-10-${day}T12:00:00.000Z`,
+    spreadsheetUrl:`https://docs.google.com/spreadsheets/d/copy_${number}/edit#gid=123`});
+  const f=sourceFixture({history:[closure(1,'05'),closure(2,'12'),closure(4,'19')]});
+  for(const period of [{},{period:'MES_ESPECIFICO',month:'2026-10'}]){
+    f.service.invalidate(); f.calls.length=0;
+    const metrics=await dashboard(f.service).getDashboardMetrics({type:'CICLICO',center:'5100',inventoryIds:['INV-5100-1','INV-5100-4'],...period});
+    assert.equal(metrics.summary.totalInventories,2);
+    assert.equal(metrics.availableInventories.length,3,'the unchecked one can still be chosen again');
+    assert.deepEqual(f.calls.filter(call=>call.kind==='read').map(call=>call.record.inventoryId).sort(),['INV-5100-1','INV-5100-4']);
+  }
+});

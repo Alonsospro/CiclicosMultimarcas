@@ -236,9 +236,18 @@ window.MetricsReportModal = {
     const type = document.getElementById('dash-filter-type')?.value || 'TODOS';
     const inventoryId = document.getElementById('dash-filter-inventory')?.value || 'TODOS';
     const month = this.selectedMonth();
+    const selection = window.DashboardView?.selection;
+    const period = document.getElementById('dash-filter-period')?.value || 'TODO';
+    // A hand-picked list only matches a monthly report when it was picked from one month.
+    if (selection && !['ESTE_MES', 'MES_ESPECIFICO', 'MES_ANTERIOR'].includes(period)) {
+      this.isGenerating = false;
+      window.Toast?.warning('Para el informe mensual con los inventarios elegidos, selecciona primero el período «Creados en un mes» y vuelve a elegirlos.', 9000);
+      return;
+    }
     const endWait = window.DeerLoader?.show('Preparando el informe mensual...');
     try {
-      const data = await window.API.getMonthlyReport({ month, type, center, inventoryId });
+      const data = await window.API.getMonthlyReport({ month, type, center, inventoryId: selection ? 'TODOS' : inventoryId,
+        ...(selection ? { inventoryIds: JSON.stringify(selection) } : {}) });
       if (data.current?.metricsComplete === false) {
         window.Toast?.warning('Hay archivos sin validar en el mes. Revise las fuentes antes de usar el informe.');
       }

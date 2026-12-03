@@ -185,7 +185,7 @@ class MetricsSourceService {
     return value;
   }
 
-  async load({ type = 'TODOS', center = 'TODOS', inventoryId = 'TODOS', month = null, startDate = null, endDate = null, refresh = false, includeChildren = false, includeExcluded = false } = {}) {
+  async load({ type = 'TODOS', center = 'TODOS', inventoryId = 'TODOS', month = null, startDate = null, endDate = null, refresh = false, includeChildren = false, includeExcluded = false, listOnly = false, inventoryIds = [] } = {}) {
     const candidates = [];
     for (const [dir, isHistory] of [[storage.getHistoryDirectory(), true], [storage.getInventoriesDirectory(), false]]) {
       for (const file of storage.listFiles(dir).filter(f => f.endsWith('.json'))) {
@@ -234,10 +234,17 @@ class MetricsSourceService {
     const matchesRecord = r => isGroupFilter
       ? (getInventoryIdentifier(r) === groupSuffix)
       : matchesId(r, inventoryId);
-    const isSelected = group => (inventoryId === 'TODOS' || group.some(matchesRecord))
-      && (!month || monthOf(creationDateOf(group)) === month);
+    // A list only names the inventories to choose from: no spreadsheet is read.
+    // A hand-picked selection replaces the single inventory filter.
+    const picked = group => inventoryIds.length ? group.some(r => inventoryIds.some(id => matchesId(r, id)))
+      : (inventoryId === 'TODOS' || group.some(matchesRecord));
+    const inPeriod = group => !month || monthOf(creationDateOf(group)) === month;
+    const isSelected = group => !listOnly && picked(group) && inPeriod(group);
     // Reports compare each selection with its previous closure, so only that one is read besides it.
-    const previous = inventoryId === 'TODOS' && !month ? new Set() : previousClosures(primaryGroups, isSelected);
+    // What was left unchecked in a selection is not read, not even as the closure to compare against.
+    const comparable = inventoryIds.length ? primaryGroups.filter(group => picked(group) || !inPeriod(group)) : primaryGroups;
+    const previous = listOnly || (!month && (inventoryIds.length || inventoryId === 'TODOS')) ? new Set()
+      : previousClosures(comparable, isSelected);
     let next = 0;
     await Promise.all(Array.from({length:Math.min(3, primaryGroups.length)}, async () => {
       while (next < primaryGroups.length) {
@@ -261,6 +268,7 @@ class MetricsSourceService {
     const linked = reopened ? null : (closed(anchor) ? primary.find(r => closed(r) && sheetKey(r)) : (primary.find(r => sheetKey(r)) || null));
     const record = { ...anchor, creationDate: creationDateOf(group), items: [], aliases: [...new Set(group.flatMap(r => [r.id, r.inventoryId, r.fileId, r.driveFileId, r.fileName]).filter(Boolean))] };
     // The name the inventory was created with; closed copies are named after their final file.
+    record.closureFiles = new Set(primary.filter(closed).map(sheetKey).filter(Boolean)).size;
     record.inventoryName = group.find(r => !r.isHistory && !child(r) && r.name)?.name || group.map(r => r.inventoryName).find(Boolean) || null;
     if (linked) {
       record.spreadsheetUrl = group.find(r => sheetKey(r) === sheetKey(linked) && /[#&?]gid=\d+/.test(r.spreadsheetUrl || ''))?.spreadsheetUrl || linked.spreadsheetUrl || linked.driveUrl;

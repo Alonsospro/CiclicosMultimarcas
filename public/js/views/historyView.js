@@ -147,9 +147,9 @@ window.HistoryView = {
     const confirmed = confirm(
       `¿Desea borrar definitivamente el snapshot "${fileName || fileId}"?\n\n` +
       `Esta acción:\n` +
-      `• Eliminará el snapshot para que no aparezca en métricas ni historial.\n` +
-      `• Purgará los datos de cálculo para que no genere inconsistencias en los consolidados.\n` +
-      `• Excluirá permanentemente el archivo de sincronizaciones futuras.`
+      `• Quita solo este archivo del historial y de las métricas.\n` +
+      `• Mantiene los demás cierres, incluso los del mismo inventario.\n` +
+      `• No borra el archivo de Google Drive. Desde la app no se puede deshacer.`
     );
     if (!confirmed) return;
 
@@ -166,15 +166,13 @@ window.HistoryView = {
         localStorage.removeItem('nibol_cached_history');
       } catch (_) {}
 
-      window.Toast.success(res.message || 'Snapshot eliminado y cálculos consolidados depurados con éxito.');
+      window.Toast.success(res.message || 'Snapshot quitado del historial y de las métricas.');
 
       // Refresh history list
       await this.loadHistory();
 
-      // Refresh Dashboard metrics if available
-      if (window.DashboardView && typeof window.DashboardView.loadDashboard === 'function') {
-        window.DashboardView.loadDashboard(true);
-      }
+      // The report on screen is outdated; it is read again when the user asks for it.
+      window.DashboardView?.reset?.();
 
       // Also refresh modal if open
       if (window.SnapshotManagerModal && typeof window.SnapshotManagerModal.loadSnapshots === 'function') {

@@ -20,6 +20,13 @@ function extractSheetId(url) {
   return m ? m[1] : '';
 }
 
+// One identity per final file: its Drive id (with or without the old DRIVE-FILE- prefix) or its name.
+// Always compared whole: INV-...-1 must never match INV-...-10.
+const key = value => String(value || '').toLowerCase().trim().replace(/\.(json|xlsx|xls|csv)$/, '').replace(/^drive-file-/, '');
+const CLOSED_STATUSES = ['REVISADO', 'FINALIZADO', 'COMPLETO', 'COMPLETADO', 'CERRADO', 'ARCHIVADO'];
+// An inventory being counted again is not the closure that was deleted, even if it still links to it.
+const isOpenRecord = item => !item.isHistory && !!item.status && !CLOSED_STATUSES.includes(String(item.status).toUpperCase());
+
 class SnapshotService {
   constructor() {
     this.tombstoneFile = path.join(storagePath.getDataDirectory(), 'deleted_snapshots.json');
@@ -33,62 +40,29 @@ class SnapshotService {
     storagePath.writeJson(this.tombstoneFile, list);
   }
 
-  isSnapshotDeleted(itemOrId) {
+  // A deletion hides the chosen file only. `anyFile` also answers for the inventory it belonged to.
+  // Deletions saved before that (no scope) keep hiding their whole inventory.
+  isSnapshotDeleted(itemOrId, { anyFile = false } = {}) {
     if (!itemOrId) return false;
     const tombstones = this.getTombstones();
     if (!Array.isArray(tombstones) || tombstones.length === 0) return false;
 
-    const targetIds = new Set();
-    if (typeof itemOrId === 'string') {
-      const clean = itemOrId.toLowerCase().trim();
-      targetIds.add(clean);
-      targetIds.add(clean.replace(/\.json$/, ''));
-      targetIds.add(clean.replace(/\.xlsx$/, ''));
-      const sId = extractSheetId(itemOrId);
-      if (sId) targetIds.add(sId.toLowerCase());
-    } else if (typeof itemOrId === 'object') {
-      if (itemOrId.id) {
-        const idStr = String(itemOrId.id).toLowerCase().trim();
-        targetIds.add(idStr);
-        targetIds.add(idStr.replace(/\.json$/, ''));
-      }
-      if (itemOrId.fileId) {
-        const fStr = String(itemOrId.fileId).toLowerCase().trim();
-        targetIds.add(fStr);
-        targetIds.add(fStr.replace(/\.json$/, ''));
-      }
-      if (itemOrId.inventoryId) {
-        const invStr = String(itemOrId.inventoryId).toLowerCase().trim();
-        targetIds.add(invStr);
-        targetIds.add(invStr.replace(/\.json$/, ''));
-      }
-      if (itemOrId.fileName) {
-        const fn = String(itemOrId.fileName).toLowerCase().trim();
-        targetIds.add(fn);
-        targetIds.add(fn.replace(/\.xlsx$/, '').replace(/\.json$/, '').replace(/\.csv$/, ''));
-      }
-      const sId = extractSheetId(itemOrId.spreadsheetUrl || itemOrId.driveUrl);
-      if (sId) targetIds.add(sId.toLowerCase());
-    }
+    const item = typeof itemOrId === 'object' ? itemOrId : null;
+    const values = item
+      ? [item.id, item.fileId, item.inventoryId, item.fileName, item.driveFileId, extractSheetId(item.spreadsheetUrl || item.driveUrl)]
+      : [itemOrId, extractSheetId(itemOrId)];
+    const targets = new Set(values.map(key).filter(Boolean));
+    const open = !!item && isOpenRecord(item);
 
     return tombstones.some(t => {
-      const tFileId = String(t.fileId || '').toLowerCase().trim();
-      const tInvId = String(t.inventoryId || '').toLowerCase().trim();
-      const tFileName = String(t.fileName || '').toLowerCase().trim();
-      const tSheetId = String(t.sheetId || '').toLowerCase().trim();
-
-      for (const tid of targetIds) {
-        if (!tid) continue;
-        if (tFileId && (tid === tFileId || tid.includes(tFileId) || tFileId.includes(tid))) return true;
-        if (tInvId && (tid === tInvId || tid.includes(tInvId) || tInvId.includes(tid))) return true;
-        if (tSheetId && (tid === tSheetId || tid.includes(tSheetId))) return true;
-        if (tFileName && (tid === tFileName || tid.replace(/\.xlsx$/, '').replace(/\.json$/, '') === tFileName.replace(/\.xlsx$/, '').replace(/\.json$/, ''))) return true;
-      }
-      return false;
+      const oneFile = t.scope === 'FILE';
+      if (oneFile && open) return false;
+      const names = [t.fileId, t.sheetId, t.fileName, ...(!oneFile || anyFile ? [t.inventoryId] : [])];
+      return names.map(key).some(name => name && targets.has(name));
     });
   }
 
-  async deleteSnapshot({ fileId, user, reason }) {
+  async deleteSnapshot({ fileId, inventoryId, user, reason }) {
     if (!isAlonso(user)) {
       const err = new Error('Acceso denegado: Solo el perfil de usuario de Alonso tiene autorización para borrar snapshots y depurar cálculos.');
       err.status = 403;
@@ -102,72 +76,37 @@ class SnapshotService {
     }
 
     const historyDir = storagePath.getHistoryDirectory();
-    const invDir = storagePath.getInventoriesDirectory();
-    const trashDir = storagePath.getTrashDirectory();
 
     const cleanId = String(fileId).trim();
-    const cleanIdNorm = cleanId.toLowerCase().replace(/\.json$/, '');
+    const wanted = key(cleanId);
 
-    // 1. Search for all matching snapshot files in history
-    const historyFiles = storagePath.listFiles(historyDir).filter(f => f.endsWith('.json'));
-    const matchedRecords = [];
-    const filesToDelete = [];
+    // 1. The records of the chosen file only. Other closures of the same inventory stay.
+    const records = storagePath.listFiles(historyDir).filter(f => f.endsWith('.json')).map(f => {
+      const record = storagePath.readJson(path.join(historyDir, f), null);
+      if (!record) return null;
+      const sheetId = extractSheetId(record.spreadsheetUrl || record.driveUrl);
+      return { path: path.join(historyDir, f), record, sheetId,
+        keys: [f, record.fileId, record.driveFileId, record.fileName, sheetId].map(key).filter(Boolean) };
+    }).filter(Boolean);
+    const chosen = records.filter(entry => entry.keys.includes(wanted));
+    // Local copies of one file can be saved under different names but share its spreadsheet.
+    const sheets = new Set(chosen.map(entry => key(entry.sheetId)).filter(Boolean));
+    const matched = records.filter(entry => chosen.includes(entry) || sheets.has(key(entry.sheetId)));
+    const filesToDelete = matched.map(entry => entry.path);
 
-    let detectedInventoryId = null;
-    let detectedFileName = null;
-    let detectedSheetId = null;
-    let detectedCenter = 'GLOBAL';
-
-    for (const f of historyFiles) {
-      const filePath = path.join(historyDir, f);
-      const record = storagePath.readJson(filePath, null);
-      if (!record) continue;
-
-      const rFileId = String(record.fileId || f.replace(/\.json$/, '')).toLowerCase().trim();
-      const rInvId = String(record.inventoryId || '').toLowerCase().trim();
-      const rFileName = String(record.fileName || '').toLowerCase().trim();
-      const sId = extractSheetId(record.spreadsheetUrl || record.driveUrl).toLowerCase().trim();
-
-      const isMatch = (
-        rFileId === cleanIdNorm ||
-        f.replace(/\.json$/, '').toLowerCase() === cleanIdNorm ||
-        (cleanIdNorm.length >= 10 && rFileId.includes(cleanIdNorm)) ||
-        (rInvId && rInvId === cleanIdNorm) ||
-        (rFileName && (rFileName === cleanIdNorm || rFileName.replace(/\.xlsx$/, '') === cleanIdNorm)) ||
-        (sId && sId === cleanIdNorm)
-      );
-
-      if (isMatch) {
-        matchedRecords.push(record);
-        filesToDelete.push(filePath);
-        if (record.inventoryId) detectedInventoryId = record.inventoryId;
-        if (record.fileName) detectedFileName = record.fileName;
-        if (record.center) detectedCenter = record.center;
-        if (sId) detectedSheetId = sId;
-      }
-    }
-
-    // If matching inventoryId was detected, also locate any secondary snapshot files with the same inventoryId
-    if (detectedInventoryId) {
-      const normInv = String(detectedInventoryId).toLowerCase().trim();
-      for (const f of historyFiles) {
-        const filePath = path.join(historyDir, f);
-        if (filesToDelete.includes(filePath)) continue;
-        const record = storagePath.readJson(filePath, null);
-        if (record && String(record.inventoryId || '').toLowerCase().trim() === normInv) {
-          matchedRecords.push(record);
-          filesToDelete.push(filePath);
-          if (!detectedSheetId) detectedSheetId = extractSheetId(record.spreadsheetUrl || record.driveUrl);
-        }
-      }
-    }
+    const first = field => matched.map(entry => entry.record[field]).find(Boolean) || null;
+    const detectedInventoryId = first('inventoryId') || (inventoryId && key(inventoryId) !== wanted ? String(inventoryId) : null);
+    const detectedFileName = first('fileName');
+    const detectedSheetId = matched.map(entry => entry.sheetId).find(Boolean) || '';
+    const detectedCenter = first('center') || 'GLOBAL';
 
     // 2. Register in persistent tombstone blacklist so GAS / Drive sync never resurrects it
     const tombstones = this.getTombstones();
     const newTombstone = {
       id: cleanId,
+      scope: 'FILE',
       fileId: cleanId,
-      inventoryId: detectedInventoryId || cleanId,
+      inventoryId: detectedInventoryId || '',
       fileName: detectedFileName || `${cleanId}.xlsx`,
       sheetId: detectedSheetId || extractSheetId(cleanId) || '',
       center: detectedCenter,
@@ -177,11 +116,7 @@ class SnapshotService {
       reason: reason || 'Eliminado formalmente desde el perfil de Alonso'
     };
 
-    const filteredTombstones = tombstones.filter(t => {
-      const tF = String(t.fileId || '').toLowerCase();
-      const tI = String(t.inventoryId || '').toLowerCase();
-      return tF !== cleanIdNorm && (!detectedInventoryId || tI !== String(detectedInventoryId).toLowerCase());
-    });
+    const filteredTombstones = tombstones.filter(t => !(t.scope === 'FILE' && key(t.fileId) === wanted));
     filteredTombstones.push(newTombstone);
     this.saveTombstones(filteredTombstones);
 
@@ -194,46 +129,7 @@ class SnapshotService {
       storagePath.deleteFile(directPath);
     }
 
-    // 4. Note: Active inventories in data/inventories are preserved.
-    // Deleting a snapshot only removes the historical file from the History list and marks its tombstone.
-
-    // 5. Purge calculation data and audit logs for this inventory/snapshot
-    if (detectedInventoryId || cleanIdNorm) {
-      try {
-        const auditDir = storagePath.getAuditDirectory();
-        const globalAuditPath = path.join(auditDir, 'audit-consolidated.json');
-        let globalLogs = storagePath.readJson(globalAuditPath, []);
-        if (Array.isArray(globalLogs) && globalLogs.length > 0) {
-          const normInv = detectedInventoryId ? String(detectedInventoryId).toLowerCase().trim() : '';
-          const cleanedGlobal = globalLogs.filter(l => {
-            const lInv = String(l.inventoryId || l.targetId || '').toLowerCase().trim();
-            if (normInv && (lInv === normInv || lInv.includes(normInv))) return false;
-            if (cleanIdNorm && (lInv === cleanIdNorm || lInv.includes(cleanIdNorm))) return false;
-            return true;
-          });
-          storagePath.writeJson(globalAuditPath, cleanedGlobal);
-        }
-
-        // Clean center-specific audit files
-        const auditFiles = storagePath.listFiles(auditDir).filter(f => f.startsWith('audit-') && f.endsWith('.json') && f !== 'audit-consolidated.json');
-        for (const af of auditFiles) {
-          const afPath = path.join(auditDir, af);
-          let logs = storagePath.readJson(afPath, []);
-          if (Array.isArray(logs) && logs.length > 0) {
-            const normInv = detectedInventoryId ? String(detectedInventoryId).toLowerCase().trim() : '';
-            const cleaned = logs.filter(l => {
-              const lInv = String(l.inventoryId || l.targetId || '').toLowerCase().trim();
-              if (normInv && (lInv === normInv || lInv.includes(normInv))) return false;
-              if (cleanIdNorm && (lInv === cleanIdNorm || lInv.includes(cleanIdNorm))) return false;
-              return true;
-            });
-            storagePath.writeJson(afPath, cleaned);
-          }
-        }
-      } catch (auditErr) {
-        console.warn('[snapshotService] Notice cleaning audit logs:', auditErr.message);
-      }
-    }
+    // 4. Active inventories and the audit trail are preserved: other closures of the inventory may remain.
 
     // 6. Invalidate all metrics calculation caches so consolidated view is immediately clean
     const metricsService = require('./metricsService');
@@ -247,17 +143,17 @@ class SnapshotService {
     // 7. Log snapshot deletion event in audit trail
     auditService.logAction({
       action: 'SNAPSHOT_DELETED',
-      details: `Snapshot "${detectedFileName || cleanId}" (${detectedCenter}) eliminado por Alonso. Cálculos consolidados depurados.`,
+      details: `Snapshot "${detectedFileName || cleanId}" (${detectedCenter}) quitado del historial y de las métricas.`,
       user: user.displayName || user.username || 'Alonso',
       center: detectedCenter,
       targetId: cleanId
     });
 
-    console.log(`[snapshotService] ✅ Snapshot ${cleanId} ("${detectedFileName || cleanId}") eliminado por Alonso. Cálculos depurados.`);
+    console.log(`[snapshotService] ✅ Snapshot ${cleanId} ("${detectedFileName || cleanId}") eliminado por Alonso. Solo ese archivo.`);
 
     return {
       success: true,
-      message: `Snapshot "${detectedFileName || cleanId}" eliminado con éxito. Los datos de cálculo fueron depurados y las métricas consolidadas se actualizaron.`,
+      message: `Se quitó "${detectedFileName || cleanId}" del historial y de las métricas. Los demás cierres se mantienen.`,
       deletedSnapshot: {
         fileId: cleanId,
         fileName: detectedFileName || cleanId,

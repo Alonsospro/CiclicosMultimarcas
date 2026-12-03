@@ -6,6 +6,9 @@ window.DashboardView = {
   chartCenters: null,
   currentData: null,
   currentDiscFilter: 'ALL',
+  // Inventories picked by hand to consolidate; null consolidates every closed one of the filters.
+  selection: null,
+  available: [],
 
   init() {
     this.initPeriodSelectors();
@@ -61,36 +64,43 @@ window.DashboardView = {
       if (month) month.style.display = exactMonth ? '' : 'none';
       if (inventory) inventory.style.display = exactWeek ? 'none' : '';
       if (exactWeek && inventory) inventory.value = 'TODOS';
-      this.loadDashboard();
+      this.onFiltersChanged();
     });
 
-    document.getElementById('dash-filter-start-date')?.addEventListener('change', () => this.loadDashboard());
-    document.getElementById('dash-filter-end-date')?.addEventListener('change', () => this.loadDashboard());
+    document.getElementById('dash-filter-start-date')?.addEventListener('change', () => this.onFiltersChanged());
+    document.getElementById('dash-filter-end-date')?.addEventListener('change', () => this.onFiltersChanged());
     document.getElementById('dash-filter-week')?.addEventListener('change', () => {
       const inventory = document.getElementById('dash-filter-inventory');
       if (inventory) inventory.value = 'TODOS';
-      this.loadDashboard();
+      this.reset();
     });
-    document.getElementById('dash-filter-month')?.addEventListener('change', () => this.loadDashboard());
+    document.getElementById('dash-filter-month')?.addEventListener('change', () => this.onFiltersChanged());
 
-    document.getElementById('dash-filter-type')?.addEventListener('change', () => {
-      const inventory = document.getElementById('dash-filter-inventory');
-      if (inventory) inventory.value = 'TODOS';
-      this.loadDashboard();
+    for (const id of ['dash-filter-type', 'dash-filter-center']) {
+      document.getElementById(id)?.addEventListener('change', () => {
+        const inventory = document.getElementById('dash-filter-inventory');
+        if (inventory) inventory.value = 'TODOS';
+        this.onFiltersChanged();
+      });
+    }
+
+    document.getElementById('dash-filter-inventory')?.addEventListener('change', () => this.reset());
+    document.getElementById('btn-dash-view-report')?.addEventListener('click', () => this.loadDashboard());
+    document.getElementById('btn-dash-pick')?.addEventListener('click', () => this.openPicker());
+    document.getElementById('dash-pick-list')?.addEventListener('change', () => this.updatePickerCount());
+    document.getElementById('dash-pick-all')?.addEventListener('click', () => this.checkPicker(() => true));
+    document.getElementById('dash-pick-none')?.addEventListener('click', () => this.checkPicker(() => false));
+    document.getElementById('dash-pick-clean')?.addEventListener('click', () => {
+      const suspects = this.duplicateNotes(this.available);
+      this.checkPicker(id => this.isClosedOption(this.available.find(inv => inv.id === id)) && !suspects.has(id));
     });
-
-    document.getElementById('dash-filter-center')?.addEventListener('change', () => {
-      const inventory = document.getElementById('dash-filter-inventory');
-      if (inventory) inventory.value = 'TODOS';
-      this.loadDashboard();
-    });
-
-    document.getElementById('dash-filter-inventory')?.addEventListener('change', () => this.loadDashboard());
+    document.getElementById('btn-dash-pick-apply')?.addEventListener('click', () => this.applyPicker());
     document.getElementById('btn-dash-refresh')?.addEventListener('click', () => {
       const btn = document.getElementById('btn-dash-refresh');
       const icon = btn?.querySelector('i');
       if (icon) icon.classList.add('fa-spin');
-      this.loadDashboard().finally(() => {
+      // Without a report on screen there is only the list of choices to update.
+      (this.currentData ? this.loadDashboard() : this.loadInventoryList()).finally(() => {
         if (icon) icon.classList.remove('fa-spin');
       });
     });
@@ -107,6 +117,7 @@ window.DashboardView = {
       const invSelect = document.getElementById('dash-filter-inventory');
       if (invSelect) {
         invSelect.value = 'TODOS';
+        this.setSelection(null);
         this.loadDashboard();
       }
     });
@@ -220,6 +231,7 @@ window.DashboardView = {
     const requestSerial = this.requestSerial = (this.requestSerial || 0) + 1;
     this.isLoadingMetrics = true;
     this.setMetricsPending();
+    this.showEmptyState(false);
     this.metricsLoadFailed = false;
     const btnRecalc = document.getElementById('btn-dash-recalculate');
     const btnBanner = document.getElementById('btn-dash-banner-recalculate');
@@ -256,6 +268,10 @@ window.DashboardView = {
           : inventoryId,
         period
       };
+      if (this.selection) {
+        params.inventoryId = 'TODOS';
+        params.inventoryIds = this.selection;
+      }
       if (period === 'PERSONALIZADO') {
         if (startDate) params.startDate = startDate;
         if (endDate) params.endDate = endDate;
@@ -284,6 +300,7 @@ window.DashboardView = {
       }
 
       // Update Inventory dropdown options dynamically
+      this.available = recalcRes.availableInventories || [];
       this.updateInventoryDropdown(recalcRes.availableInventories || [], recalcRes.filters?.inventoryId);
       this.updateInventoryNumberDropdown(recalcRes.availableInventories || []);
 
@@ -327,40 +344,109 @@ window.DashboardView = {
     }
   },
 
+  // Entering the view reads no inventory: it offers the choices and waits for "Ver informe".
+  open() {
+    const user = window.Auth?.currentUser;
+    const owner = `${user?.username || ''}|${user?.center || ''}|${window.Auth?.sessionVersion || ''}`;
+    // A report belongs to the session that asked for it.
+    if (this.owner !== owner) {
+      this.owner = owner;
+      this.reset();
+    }
+    if (this.currentData || this.isLoadingMetrics) return Promise.resolve();
+    this.showEmptyState(true);
+    return this.loadInventoryList();
+  },
+
+  // Discards the report on screen and any answer still on its way.
+  reset() {
+    this.setSelection(null);
+    this.requestSerial = (this.requestSerial || 0) + 1;
+    this.isLoadingMetrics = false;
+    this.metricsLoadFailed = false;
+    this.setMetricsPending();
+    this.showEmptyState(true);
+  },
+
+  onFiltersChanged() {
+    this.reset();
+    this.available = [];
+    return this.loadInventoryList();
+  },
+
+  showEmptyState(visible, message) {
+    const card = document.getElementById('dash-empty-state');
+    if (card) card.style.display = visible ? '' : 'none';
+    const status = document.getElementById('dash-empty-status');
+    if (status) status.textContent = message || '';
+  },
+
+  filterParams() {
+    const user = window.Auth?.currentUser;
+    const isAdmin = user && (user.role === 'ADMIN' || user.isSuperadmin);
+    const value = id => document.getElementById(id)?.value || '';
+    const period = value('dash-filter-period') || 'TODO';
+    const week = value('dash-filter-week');
+    const params = {
+      type: value('dash-filter-type') || 'TODOS',
+      center: isAdmin ? (value('dash-filter-center') || 'TODOS') : (user?.center || '1120'),
+      inventoryId: period === 'SEMANA_ESPECIFICA' && week && week !== 'TODOS'
+        ? week
+        : (value('dash-filter-inventory') || 'TODOS'),
+      period
+    };
+    if (this.selection) {
+      params.inventoryId = 'TODOS';
+      params.inventoryIds = JSON.stringify(this.selection);
+    }
+    if (period === 'PERSONALIZADO') {
+      if (value('dash-filter-start-date')) params.startDate = value('dash-filter-start-date');
+      if (value('dash-filter-end-date')) params.endDate = value('dash-filter-end-date');
+    } else if (period === 'MES_ESPECIFICO') {
+      params.month = value('dash-filter-month');
+    }
+    return params;
+  },
+
+  // Names of the inventories that match the filters, without reading their spreadsheets.
+  async loadInventoryList() {
+    const serial = this.listSerial = (this.listSerial || 0) + 1;
+    const status = text => {
+      const node = document.getElementById('dash-empty-status');
+      if (node) node.textContent = text;
+    };
+    status('Cargando la lista de informes…');
+    try {
+      const params = { ...this.filterParams(), inventoryId: 'TODOS', listOnly: 'true' };
+      delete params.inventoryIds;
+      const res = await window.API.getDashboardMetrics(params);
+      if (serial !== this.listSerial) return;
+      const available = res.availableInventories || [];
+      this.available = available;
+      this.updateInventoryDropdown(available, document.getElementById('dash-filter-inventory')?.value);
+      this.updateInventoryNumberDropdown(available);
+      status(!available.length ? 'No hay inventarios para los filtros seleccionados.'
+        : (res.discoveryIssues?.length ? 'La lista puede estar incompleta: no se pudo consultar todo el historial de cierres.' : ''));
+    } catch (err) {
+      if (serial !== this.listSerial) return;
+      status('No se pudo cargar la lista de informes. Use el botón de actualizar.');
+      window.Toast?.danger(err.message || 'No se pudo cargar la lista de informes');
+    }
+  },
+
   async loadDashboard(forceRefresh = false) {
     const requestSerial = this.requestSerial = (this.requestSerial || 0) + 1;
     const endWait = window.DeerLoader?.show('Cargando el dashboard...');
     this.isLoadingMetrics = true;
     this.setMetricsPending();
+    this.showEmptyState(false);
     this.metricsLoadFailed = false;
-    const user = window.Auth?.currentUser;
-    const isAdmin = user && (user.role === 'ADMIN' || user.isSuperadmin);
-    const period = document.getElementById('dash-filter-period')?.value || 'TODO';
-    const startDate = document.getElementById('dash-filter-start-date')?.value || '';
-    const endDate = document.getElementById('dash-filter-end-date')?.value || '';
-    const type = document.getElementById('dash-filter-type')?.value || 'TODOS';
-    const center = isAdmin
-      ? (document.getElementById('dash-filter-center')?.value || 'TODOS')
-      : (user?.center || '1120');
-    const inventoryId = document.getElementById('dash-filter-inventory')?.value || 'TODOS';
 
     try {
-      const params = {
-        type,
-        center,
-        inventoryId: period === 'SEMANA_ESPECIFICA' && document.getElementById('dash-filter-week')?.value !== 'TODOS'
-          ? document.getElementById('dash-filter-week').value
-          : inventoryId,
-        period
-      };
+      const params = this.filterParams();
+      const center = params.center;
       if (forceRefresh) {
         params.refresh = 'true';
-      }
-      if (period === 'PERSONALIZADO') {
-        if (startDate) params.startDate = startDate;
-        if (endDate) params.endDate = endDate;
-      } else if (period === 'MES_ESPECIFICO') {
-        params.month = document.getElementById('dash-filter-month')?.value || '';
       }
 
       const auditParams = {
@@ -384,12 +470,16 @@ window.DashboardView = {
       }
 
       // Update Inventory dropdown options dynamically
+      this.available = metricsRes.availableInventories || [];
       this.updateInventoryDropdown(metricsRes.availableInventories || [], metricsRes.filters?.inventoryId);
       this.updateInventoryNumberDropdown(metricsRes.availableInventories || []);
 
       // Update Context Banner
       this.renderContextBanner(metricsRes.selectedInventory, metricsRes.filters);
       this.renderSourceValidation(this.currentData);
+      if (metricsRes.metricsValid === false) {
+        this.showEmptyState(true, 'No hay datos verificados para esta selección. Elija otro informe o use Recalcular Métricas.');
+      }
       if (metricsRes.metricsValid !== false) {
         this.renderWeeklyGroups(metricsRes);
         this.renderDuration(metricsRes);
@@ -404,12 +494,100 @@ window.DashboardView = {
       if (requestSerial === this.requestSerial) {
         this.metricsLoadFailed = true;
         this.renderSourceValidation({metricsValid:false, metricsComplete:false, sourceDiagnostics:[{status:'unavailable', issues:[err.message || 'Error cargando datos del Dashboard']} ]});
+        this.showEmptyState(true, err.message || 'Error cargando datos del Dashboard');
         window.Toast?.danger(err.message || 'Error cargando datos del Dashboard');
       }
     } finally {
       endWait?.();
       if (requestSerial === this.requestSerial) this.isLoadingMetrics = false;
     }
+  },
+
+  setSelection(ids) {
+    this.selection = ids?.length ? ids : null;
+    const label = document.getElementById('dash-pick-label');
+    if (label) label.textContent = this.selection ? `Elegidos: ${this.selection.length}` : 'Elegir inventarios';
+  },
+
+  isClosedOption(inv) {
+    return !!inv && (!!inv.isHistory || String(inv.status || '').toUpperCase() === 'REVISADO');
+  },
+
+  // Suspects only: the same count may legitimately repeat, so the user decides what to leave out.
+  duplicateNotes(list = []) {
+    const notes = new Map();
+    const flag = (keyOf, text) => {
+      const groups = new Map();
+      list.filter(inv => this.isClosedOption(inv)).forEach(inv => {
+        const key = keyOf(inv);
+        if (key) groups.set(key, [...(groups.get(key) || []), inv]);
+      });
+      groups.forEach(group => {
+        if (group.length < 2) return;
+        group.forEach(inv => notes.set(inv.id, [...(notes.get(inv.id) || []),
+          `${text} que ${group.filter(other => other !== inv).map(other => other.id).join(', ')}`]));
+      });
+    };
+    flag(inv => inv.groupId && JSON.stringify([inv.center, inv.type, inv.groupId]), 'misma numeración');
+    flag(inv => inv.membershipHash && JSON.stringify([inv.center, inv.type, inv.membershipHash]), 'mismos códigos y ubicaciones');
+    return notes;
+  },
+
+  openPicker() {
+    const list = document.getElementById('dash-pick-list');
+    if (!list) return;
+    if (!this.available.length) return window.Toast?.warning('Todavía no hay una lista de inventarios para estos filtros.');
+    const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[ch]));
+    const date = value => Number.isFinite(Date.parse(value))
+      ? new Date(value).toLocaleDateString('es-BO', {timeZone: 'America/La_Paz', day: '2-digit', month: '2-digit', year: 'numeric'}) : 'sin fecha';
+    const notes = this.duplicateNotes(this.available);
+    const checked = inv => this.selection ? this.selection.includes(inv.id) : this.isClosedOption(inv);
+    // Same center and number side by side, so copies are easy to compare.
+    const sorted = [...this.available].sort((a, b) => String(a.center).localeCompare(String(b.center)) ||
+      String(a.type).localeCompare(String(b.type)) || Number(a.groupId || 0) - Number(b.groupId || 0) ||
+      (Date.parse(a.createdAt) || 0) - (Date.parse(b.createdAt) || 0));
+    list.innerHTML = sorted.map(inv => {
+      const details = [inv.center, window.InventoryTypeLabel?.title?.(inv.type) || inv.type,
+        this.isClosedOption(inv) ? `Cerrado el ${date(inv.createdAt)}` : 'En curso',
+        inv.totalItems ? `${inv.totalItems} líneas` : '', inv.closureFiles > 1 ? `${inv.closureFiles} archivos finales` : ''].filter(Boolean).join(' · ');
+      const warning = (notes.get(inv.id) || []).map(note => `<small style="display:block; color:#f59e0b; overflow-wrap:anywhere;"><i class="fa-solid fa-triangle-exclamation"></i> Posible duplicado: ${esc(note)}</small>`).join('');
+      return `<label style="display:flex; align-items:flex-start; gap:0.65rem; padding:0.55rem 0.25rem; border-bottom:1px solid var(--border-glass); cursor:pointer;">
+        <input type="checkbox" value="${esc(inv.id)}"${checked(inv) ? ' checked' : ''} style="margin-top:0.2rem;">
+        <span style="min-width:0;"><strong style="display:block; overflow-wrap:anywhere;">${esc(inv.id)}</strong><small style="display:block; color:var(--text-muted);">${esc(details)}</small>${warning}</span>
+      </label>`;
+    }).join('');
+    this.updatePickerCount();
+    window.ModalHelper?.open('modal-dash-inventory-select');
+  },
+
+  pickerInputs() {
+    return [...(document.getElementById('dash-pick-list')?.querySelectorAll('input[type="checkbox"]') || [])];
+  },
+
+  checkPicker(wanted) {
+    this.pickerInputs().forEach(input => { input.checked = wanted(input.value); });
+    this.updatePickerCount();
+  },
+
+  updatePickerCount() {
+    const inputs = this.pickerInputs();
+    const label = document.getElementById('dash-pick-count');
+    if (label) label.textContent = `${inputs.filter(input => input.checked).length} de ${inputs.length} marcados`;
+  },
+
+  applyPicker() {
+    const ids = this.pickerInputs().filter(input => input.checked).map(input => input.value);
+    if (!ids.length) return window.Toast?.warning('Marca al menos un inventario.');
+    const closed = this.available.filter(inv => this.isClosedOption(inv)).map(inv => inv.id);
+    // Every closed inventory and nothing else is the ordinary consolidated.
+    const everything = ids.length === closed.length && closed.every(id => ids.includes(id));
+    const inventory = document.getElementById('dash-filter-inventory');
+    if (inventory) inventory.value = 'TODOS';
+    const week = document.getElementById('dash-filter-week');
+    if (week) week.value = 'TODOS';
+    this.setSelection(everything ? null : ids);
+    window.ModalHelper?.close('modal-dash-inventory-select');
+    return this.loadDashboard();
   },
 
   setMetricsPending() {
@@ -556,7 +734,15 @@ window.DashboardView = {
 
     if (selectedInventory) {
       banner.style.display = 'flex';
-      if (selectedInventory.isGroup) {
+      const badge = document.getElementById('dash-banner-badge');
+      if (badge) badge.textContent = selectedInventory.isGroup ? 'Consolidado' : 'Inventario Individual';
+      if (selectedInventory.isGroup && String(selectedInventory.id).startsWith('SELECCION:')) {
+        if (titleEl) titleEl.textContent = `Selección de ${selectedInventory.inventoryCount} inventarios`;
+        if (metaEl) {
+          metaEl.style.display = 'block';
+          metaEl.textContent = `Solo los inventarios marcados | Total Ítems: ${selectedInventory.totalItems || 0}`;
+        }
+      } else if (selectedInventory.isGroup) {
         if (titleEl) {
           const weekLabel = this.getInventoryWeekLabel(selectedInventory.groupId);
           titleEl.innerHTML = `<i class="fa-solid fa-layer-group" style="color: #38bdf8;"></i> Consolidado ${weekLabel} (${selectedInventory.inventoryCount} inventarios)`;
@@ -639,6 +825,7 @@ window.DashboardView = {
       `;
       tile.onclick = () => {
         if (currentInvSelect) currentInvSelect.value = 'TODOS';
+        this.setSelection(null);
         const numberSelect = document.getElementById('dash-filter-week');
         if (numberSelect) numberSelect.value = `GRUPO:${g.groupId}`;
         this.loadDashboard();

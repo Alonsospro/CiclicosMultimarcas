@@ -158,10 +158,19 @@ function create({ metrics, storage, config }) {
   const metricsFor = params => metrics.getDashboardMetrics({ type: 'TODOS', center: 'TODOS', inventoryId: 'TODOS', period: 'TODO', ...params, includeExcluded: true });
 
   async function catalog({ type = 'TODOS', center = 'TODOS', refresh = false } = {}) {
-    const base = await metricsFor({ type, center, forceRefresh: refresh });
+    // Opening the report center only names the periods: spreadsheets are read when a report is generated.
+    const base = await metricsFor({ type, center, forceRefresh: refresh, listOnly: true });
     const inventories = (base.availableInventories || []).filter(inv => !String(inv.id || '').startsWith('REC-'));
     const nowMonth = monthOf(new Date());
-    const months = new Map(), years = new Map();
+    const months = new Map(), years = new Map(), weeks = new Map();
+    inventories.forEach(inv => {
+      if (!inv.groupId) return;
+      const week = weeks.get(String(inv.groupId)) || { ref: String(inv.groupId), label: `Semana ${Number(inv.groupId) || inv.groupId}`, inventories: 0, open: 0, centers: new Set() };
+      week.inventories += 1;
+      if (!isClosed(inv)) week.open += 1;
+      if (inv.center) week.centers.add(inv.center);
+      weeks.set(week.ref, week);
+    });
     inventories.forEach(inv => {
       const month = monthOf(inv.createdAt);
       if (!month) return;
@@ -185,8 +194,7 @@ function create({ metrics, storage, config }) {
       type, center,
       INDIVIDUAL: withStatus('INDIVIDUAL', inventories.filter(isClosed).map(inv => ({ ref: inv.id, label: inv.name || inv.id, center: inv.center, date: inv.createdAt,
         inventoryType: inv.type, lines: num(inv.totalItems) })), () => true),
-      SEMANAL: withStatus('SEMANAL', (base.inventoryGroups || []).filter(group => group.suffix).map(group => ({ ref: String(group.suffix), label: group.label,
-        inventories: group.inventoryCount, open: group.inventories.filter(inv => !isClosed(inv)).length, centers: group.centers }))
+      SEMANAL: withStatus('SEMANAL', [...weeks.values()].map(week => ({ ...week, centers: [...week.centers].sort() }))
         .sort((a, b) => Number(b.ref) - Number(a.ref)), item => item.open === 0),
       MENSUAL: withStatus('MENSUAL', [...months.values()].sort((a, b) => b.ref.localeCompare(a.ref)), item => item.ref < nowMonth),
       ANUAL: withStatus('ANUAL', [...years.values()].sort((a, b) => b.ref.localeCompare(a.ref)), item => item.ref < nowMonth.slice(0, 4))

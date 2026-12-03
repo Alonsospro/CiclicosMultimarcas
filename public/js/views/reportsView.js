@@ -117,7 +117,7 @@ window.ReportsView = {
     body.innerHTML = list.map(item => {
       const s = this.STATUS[item.status];
       const detail = this.kind === 'INDIVIDUAL'
-        ? `${this.esc(item.center)} · ${this.esc(window.InventoryTypeLabel?.title?.(item.inventoryType) || item.inventoryType || '')} · ${fmt(item.lines, 'int')} líneas`
+        ? `${this.esc(item.center)} · ${this.esc(window.InventoryTypeLabel?.title?.(item.inventoryType) || item.inventoryType || '')}${item.lines ? ` · ${fmt(item.lines, 'int')} líneas` : ''}`
         : `${fmt(item.inventories, 'int')} inventarios${item.open ? ` · ${item.open} abiertos` : ''}${item.centers ? ` · ${item.centers.length} centros` : ''}`;
       const last = item.last ? `${this.date(item.last.generatedAt)}<small>${this.esc(item.last.generatedBy)}${item.last.generations > 1 ? ` · ${item.last.generations} veces` : ''}</small>` : '—';
       const action = item.status === 'GENERADO' ? 'Regenerar' : 'Generar';
@@ -156,7 +156,7 @@ window.ReportsView = {
     const endWait = window.DeerLoader?.show('Cargando inventarios del mes...');
     try {
       const { type, center } = this.filters();
-      const data = await window.API.getMonthlyReport({ month: ref, type, center, inventoryId: 'TODOS', includeExcluded: true });
+      const data = await window.API.getMonthlyReport({ month: ref, type, center, inventoryId: 'TODOS', includeExcluded: true, listOnly: true });
       const options = [...new Map((data.current?.availableInventories || [])
         .filter(inv => !String(inv.id || inv.inventoryId || '').startsWith('REC-'))
         .map(inv => [String(inv.id || inv.inventoryId || ''), inv])

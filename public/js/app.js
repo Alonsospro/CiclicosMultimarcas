@@ -118,6 +118,9 @@ window.Router = {
       }
     }
 
+    // A loading screen belongs to the view that started it.
+    window.DeerLoader?.refresh();
+
     // Trigger view-specific loaders
     switch (viewName) {
       case 'inventories':
@@ -138,7 +141,7 @@ window.Router = {
         window.HistoryView.loadHistory();
         break;
       case 'dashboard':
-        window.DashboardView.loadDashboard();
+        window.DashboardView.open();
         break;
       case 'reports':
         window.ReportsView.load();

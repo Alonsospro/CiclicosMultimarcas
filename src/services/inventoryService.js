@@ -576,7 +576,7 @@ class InventoryService {
         if(raced){results.push({center,status:'existing',inventory:raced});continue;}
         const id=chosen===null?this.nextInventoryId(cleanType,center):`INV-${cleanType}-${center}-${chosen}`;
         // An ending already used, even by a deleted inventory, would mix its closures in the reports.
-        if(chosen!==null&&(this.getInventoryRaw(id)||snapshotService.isSnapshotDeleted({inventoryId:id})))
+        if(chosen!==null&&(this.getInventoryRaw(id)||snapshotService.isSnapshotDeleted({inventoryId:id},{anyFile:true})))
           throw new Error(`Ya existe un inventario ${id}; elija otra terminación para este centro.`);
         const prepared=items.map((item,index)=>({
           ...Object.fromEntries(contract.columns.slice(0,11).map(key=>[key,item[key]??''])),

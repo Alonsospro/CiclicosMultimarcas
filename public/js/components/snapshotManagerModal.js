@@ -117,6 +117,9 @@ window.SnapshotManagerModal = {
         const createdDate = createdAt && Number.isFinite(new Date(createdAt).getTime())
           ? new Intl.DateTimeFormat('es-BO', { timeZone: 'America/La_Paz', dateStyle: 'medium', timeStyle: 'short' }).format(new Date(createdAt))
           : 'Fecha no registrada';
+        const closedDate = item.closedAt && Number.isFinite(new Date(item.closedAt).getTime())
+          ? new Intl.DateTimeFormat('es-BO', { timeZone: 'America/La_Paz', dateStyle: 'medium', timeStyle: 'short' }).format(new Date(item.closedAt))
+          : 'sin fecha';
         const searchText = [inventoryId, fileId, item.center, window.InventoryTypeLabel?.label(item.type) ?? item.type, createdDate]
           .filter(Boolean).join(' ');
 
@@ -129,7 +132,7 @@ window.SnapshotManagerModal = {
             </td>
             <td><span class="badge badge-info">${this.esc(item.center || 'Centro no registrado')}</span></td>
             <td><span class="badge badge-neutral">${this.esc(window.InventoryTypeLabel?.label(item.type) ?? item.type ?? 'Tipo no registrado')}</span></td>
-            <td><small style="color: var(--text-muted);">${this.esc(createdDate)}</small></td>
+            <td><small style="color: var(--text-muted);">${this.esc(createdDate)}</small><small style="color: var(--text-main); display: block;">Cerrado: ${this.esc(closedDate)}${item.totalItems ? ` · ${this.esc(item.totalItems)} líneas` : ''}</small></td>
             <td style="text-align: right;">
               <button type="button" class="btn btn-danger btn-sm" data-snapshot-index="${idx}"
                 title="Eliminar snapshot y depurar datos de cálculo (Exclusivo Alonso)"
@@ -215,9 +218,10 @@ window.SnapshotManagerModal = {
     }
     const selected = this.snapshots.filter(item => this.selectedFileIds.has(String(item.fileId || item.inventoryId || '')));
     if (!selected.length) return;
-    const targets = [...new Map(selected.map(item => [String(item.inventoryId || item.fileId), item])).values()];
-    const identifiers = selected.map(item => item.inventoryId || item.fileId).filter(Boolean).join('\n');
-    if (!confirm(`¿Eliminar definitivamente ${selected.length} snapshot(s) de ${targets.length} inventario(s)?\n\n${identifiers}\n\nSe quitarán del historial y de las métricas, y se depurarán sus datos de cálculo.`)) return;
+    // One deletion per file: two copies of the same inventory are two files.
+    const targets = [...new Map(selected.map(item => [String(item.fileId || item.inventoryId), item])).values()];
+    const identifiers = targets.map(item => [item.inventoryId, item.fileName].filter(Boolean).join(' · ') || item.fileId).join('\n');
+    if (!confirm(`¿Eliminar definitivamente ${targets.length} snapshot(s)?\n\n${identifiers}\n\nSolo esos archivos se quitan del historial y de las métricas. No se borran de Google Drive y desde la app no se puede deshacer.`)) return;
 
     const deleteButton = document.getElementById('btn-delete-selected-snapshots');
     if (deleteButton) deleteButton.disabled = true;
@@ -239,7 +243,7 @@ window.SnapshotManagerModal = {
       try { localStorage.removeItem('nibol_cached_history'); } catch (_) {}
       await this.loadSnapshots();
       if (removed && window.HistoryView?.loadHistory) window.HistoryView.loadHistory();
-      if (removed && window.DashboardView?.loadDashboard) window.DashboardView.loadDashboard(true);
+      if (removed) window.DashboardView?.reset?.();
       if (failures.length) window.Toast?.warning(`Se completaron ${removed} eliminaciones. No se pudieron completar ${failures.length}: ${failures.join(' · ')}`);
       else window.Toast?.success(`Se completaron ${removed} eliminaciones de snapshots seleccionados.`);
     } catch (err) {
@@ -257,11 +261,10 @@ window.SnapshotManagerModal = {
 
     const confirmed = confirm(
       `¿Está completamente seguro de eliminar el snapshot "${fileName || fileId}"?\n\n` +
-      `Consecuencias inmediatas:\n` +
-      `1. Se borrará definitivamente del historial y de Google Drive Store.\n` +
-      `2. No volverá a aparecer en las métricas ni en las consultas de inventarios.\n` +
-      `3. Se eliminarán los datos de cálculo para que no genere distorsiones al ver los consolidados.\n` +
-      `4. Las métricas del dashboard se recalcularán de forma limpia e instantánea.`
+      `Esta acción:\n` +
+      `1. Quita solo este archivo del historial y de las métricas.\n` +
+      `2. Mantiene los demás cierres, incluso los del mismo inventario.\n` +
+      `3. No borra el archivo de Google Drive. Desde la app no se puede deshacer.`
     );
     if (!confirmed) return;
 
@@ -279,7 +282,7 @@ window.SnapshotManagerModal = {
         localStorage.removeItem('nibol_cached_history');
       } catch (_) {}
 
-      window.Toast.success(res.message || 'Snapshot eliminado y cálculos consolidados depurados exitosamente.');
+      window.Toast.success(res.message || 'Snapshot quitado del historial y de las métricas.');
 
       // Refresh snapshot table
       await this.loadSnapshots();
@@ -289,10 +292,8 @@ window.SnapshotManagerModal = {
         window.HistoryView.loadHistory();
       }
 
-      // Refresh Dashboard metrics if available
-      if (window.DashboardView && typeof window.DashboardView.loadDashboard === 'function') {
-        window.DashboardView.loadDashboard(true);
-      }
+      // The report on screen is outdated; it is read again when the user asks for it.
+      window.DashboardView?.reset?.();
     } catch (err) {
       console.error('[SnapshotManagerModal] Error deleting snapshot:', err);
       window.Toast.danger(err.message || 'Error al eliminar snapshot');
@@ -329,9 +330,7 @@ window.SnapshotManagerModal = {
       if (window.HistoryView && typeof window.HistoryView.loadHistory === 'function') {
         window.HistoryView.loadHistory();
       }
-      if (window.DashboardView && typeof window.DashboardView.loadDashboard === 'function') {
-        window.DashboardView.loadDashboard(true);
-      }
+      window.DashboardView?.reset?.();
     } catch (err) {
       window.Toast.danger('Error al recalcular consolidados: ' + err.message);
     } finally {

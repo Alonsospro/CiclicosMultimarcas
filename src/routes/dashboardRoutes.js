@@ -49,10 +49,19 @@ router.get('/justification-photos', authenticate, requireProgressAccess, async (
   }
 });
 
+// Hand-picked inventories to consolidate: a JSON list, or already an array in a request body.
+function parseInventoryIds(value) {
+  if (Array.isArray(value)) return value.map(String);
+  try {
+    const parsed = JSON.parse(String(value || '[]'));
+    return Array.isArray(parsed) ? parsed.map(String) : [];
+  } catch (_) { return []; }
+}
+
 // GET /api/dashboard/metrics
 router.get('/metrics', authenticate, async (req, res) => {
   try {
-    let { type, center, inventoryId, period, month, startDate, endDate, week, refresh, recalculate } = req.query;
+    let { type, center, inventoryId, period, month, startDate, endDate, week, refresh, recalculate, listOnly } = req.query;
 
     if (type === 'undefined' || type === 'null') type = 'TODOS';
     if (center === 'undefined' || center === 'null') center = 'TODOS';
@@ -69,6 +78,7 @@ router.get('/metrics', authenticate, async (req, res) => {
         type: type || 'TODOS',
         center: targetCenter || 'TODOS',
         inventoryId: inventoryId || 'TODOS',
+        inventoryIds: parseInventoryIds(req.query.inventoryIds),
         period: period || 'TODO',
         month,
         startDate,
@@ -87,12 +97,14 @@ router.get('/metrics', authenticate, async (req, res) => {
       type: type || 'TODOS',
       center: targetCenter || 'TODOS',
       inventoryId: inventoryId || 'TODOS',
+      inventoryIds: parseInventoryIds(req.query.inventoryIds),
       period: period || 'TODO',
       month,
       startDate,
       endDate,
       week,
-      forceRefresh: (refresh === 'true' || refresh === '1')
+      forceRefresh: (refresh === 'true' || refresh === '1'),
+      listOnly: (listOnly === 'true' || listOnly === '1')
     });
 
     res.json({ success: true, ...data });
@@ -109,7 +121,9 @@ router.get('/monthly-report', authenticate, async (req, res) => {
     const clean = value => (!value || value === 'undefined' || value === 'null') ? 'TODOS' : value;
     const targetCenter = (req.user.role === 'ADMIN' || req.user.isSuperadmin) ? clean(center) : req.user.center;
     const data = await metricsService.getMonthlyReport({ type: clean(type), center: targetCenter || 'TODOS', inventoryId: clean(inventoryId), month,
-      includeExcluded: String(req.query.includeExcluded || '').toLowerCase() === 'true' });
+      inventoryIds: parseInventoryIds(req.query.inventoryIds),
+      includeExcluded: String(req.query.includeExcluded || '').toLowerCase() === 'true',
+      listOnly: String(req.query.listOnly || '').toLowerCase() === 'true' });
     res.json({ success: true, ...data });
   } catch (err) {
     console.error('[dashboardRoutes] Error in /monthly-report:', err);
@@ -136,6 +150,7 @@ router.post('/recalculate', authenticate, async (req, res) => {
       type: type || 'TODOS',
       center: targetCenter || 'TODOS',
       inventoryId: inventoryId || 'TODOS',
+      inventoryIds: parseInventoryIds(req.body?.inventoryIds),
       period: period || 'TODO',
       month,
       startDate,

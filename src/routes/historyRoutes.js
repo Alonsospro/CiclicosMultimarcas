@@ -112,7 +112,8 @@ router.get('/', authenticate, restrictCenter, async (req, res) => {
             center: item.center || (localSnapshot ? localSnapshot.center : '1120'),
             closedBy: item.closedBy || (localSnapshot ? localSnapshot.closedBy : 'Admin / GAS'),
             closedAt: item.closedAt || (localSnapshot ? localSnapshot.closedAt : new Date().toISOString()),
-            totalItems: Number(localSnapshot && localSnapshot.items ? localSnapshot.items.length : (item.totalItems || totalCount)),
+            // A snapshot found only by inventory code may be another copy: its line count is the last resort.
+            totalItems: Number(validSnapshotsMap.get(dedupeKey)?.items?.length || item.totalItems || totalCount || localSnapshot?.items?.length || 0),
             justificationsCount: Number(item.justificationsCount || item.savedJustificationPhotos || (localSnapshot ? localSnapshot.justificationsCount : 0) || 0),
             driveUrl: item.driveUrl || item.spreadsheetUrl || (localSnapshot ? localSnapshot.driveUrl : null) || process.env.DRIVE_REFERENCE_FOLDER_URL || null,
             spreadsheetUrl: item.spreadsheetUrl || item.driveUrl || (localSnapshot ? localSnapshot.spreadsheetUrl : null),
@@ -374,6 +375,7 @@ router.delete('/:fileId', authenticate, requireAlonso, async (req, res) => {
   try {
     const result = await snapshotService.deleteSnapshot({
       fileId: req.params.fileId,
+      inventoryId: req.body?.inventoryId,
       user: req.user,
       reason: req.body?.reason || 'Eliminado formalmente desde el perfil de Alonso'
     });

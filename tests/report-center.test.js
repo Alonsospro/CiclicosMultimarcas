@@ -84,6 +84,16 @@ test('the catalog lists every report period with its generation status', async (
   assert.equal((await reports.catalog({ center: '1120' })).SEMANAL.find(item => item.ref === '42').status, 'PENDIENTE', 'the log is kept per center');
 });
 
+test('opening the report center asks only for the list; generating a report reads the data', async () => {
+  const calls = [], real = metricsService(DATA);
+  const reports = create({ metrics: { getDashboardMetrics: params => { calls.push(params); return real.getDashboardMetrics(params); } }, storage: memoryStorage(), config });
+  const catalog = await reports.catalog({});
+  assert.equal(calls[0].listOnly, true);
+  assert.deepEqual(catalog.SEMANAL.find(item => item.ref === '42'), { ref: '42', label: 'Semana 42', inventories: 2, open: 0, centers: ['1120', '1160'], kind: 'SEMANAL', status: 'PENDIENTE', last: null });
+  await reports.build({ kind: 'SEMANAL', ref: '42' });
+  assert.ok(!calls[1].listOnly);
+});
+
 test('the weekly report measures only the week, without comparing it with another one', async () => {
   const { reports } = service();
   const report = await reports.build({ kind: 'SEMANAL', ref: '42', user: { displayName: 'Alonso' } });

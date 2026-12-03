@@ -90,3 +90,27 @@ test('the page loads the loader before the views and respects reduced motion', (
   assert.match(css, /\.deer-loading-screen[\s\S]*position: fixed[\s\S]*inset: 0/);
   assert.match(css, /backdrop-filter: blur/);
 });
+
+test('the screen starts below the tabs and only covers the view that is waiting', () => {
+  const body = [], app = [];
+  const make = list => ({appendChild:node => list.push(node)});
+  const screen = {style:{}, text:{}, setAttribute() {}, remove() { app.length = 0; },
+    querySelector:selector => selector === '.deer-loading-text' ? screen.text : {addEventListener() {}}};
+  const elements = {app:make(app), 'main-navbar':{getBoundingClientRect:() => ({bottom:96})}};
+  const window = {Router:{currentView:'dashboard'}};
+  vm.runInNewContext(read('public/js/components/deerLoader.js'), {window,
+    document:{createElement:() => screen, getElementById:id => elements[id], querySelector:() => null, body:make(body)}});
+  const end = window.DeerLoader.show('Cargando');
+  assert.equal(app.length, 1);
+  assert.equal(body.length, 0);
+  assert.equal(screen.style.top, '96px');
+  window.Router.currentView = 'inventories';
+  window.DeerLoader.refresh();
+  assert.equal(app.length, 0);
+  window.Router.currentView = 'dashboard';
+  window.DeerLoader.refresh();
+  assert.equal(app.length, 1);
+  end();
+  assert.equal(app.length, 0);
+});
+

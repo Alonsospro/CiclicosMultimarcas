@@ -51,7 +51,7 @@ function app() {
   context.AppConfig = { storageTokenKey: 'token', storageUserKey: 'user', apiBaseUrl: '/api' };
   context.Toast = { info() {}, danger() {}, warning() {} };
   context.ModalHelper = { closeAll() {} };
-  context.DashboardView = { loadDashboard() {} };
+  context.DashboardView = { open() {} };
   for (const name of ['api.js', 'auth.js', 'views/inventoryView.js', 'app.js']) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../public/js', name), 'utf8'), context);
   }
