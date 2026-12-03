@@ -82,6 +82,12 @@ node scripts/build-apps-script.cjs
 | 3200 | Centro Foton Blanco Galindo |
 | 5100 | Sucursal Tarija |
 
+## Notas por tema
+
+- [[Flujo de conteo y reconteo]]
+- [[Apps Script y columnas]]
+- [[Publicación]]
+
 ## Documentación del repositorio
 
 - [[inventory-review-flow|Conteo, reconteo y justificaciones]]
